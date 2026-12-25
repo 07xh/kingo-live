@@ -21,6 +21,7 @@ SENSITIVE_NAMES = {
     "csrf", "csrf_token", "xsrf", "x-xsrf-token", "x-csrf-token",
     "x-api-key", "apikey", "api_key", "auth", "credential", "skey",
     "openid", "unionid", "studentid", "xh", "sno", "idcard", "phone",
+    "castgc", "deskey", "ssessionid", "xm", "sfzh", "mobile", "email",
 }
 
 SENSITIVE_HINTS = ("token", "cookie", "session", "secret", "password", "passwd",
