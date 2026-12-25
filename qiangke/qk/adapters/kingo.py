@@ -61,10 +61,25 @@ CONFLICT_WORDS = ("冲突", "学分", "门数", "时间不", "先修")
 
 # 已恢复的 cookie 失效时，青果会把 homes.action 302 到登录页或直接吐「凭证已失效」
 DEAD_WORDS = ("凭证已失效", "登录超时", "会话已过期", "session expired", "未登录或登录")
+MAINTENANCE_WORDS = ("系统维护", "正在维护", "系统升级", "服务不可用", "502 bad gateway",
+                     "503 service", "404 not found", "internal server error")
+ALIVE_MARKERS = ("<frame", "homes.action", "wsxk", "menucode", "学生选课",
+                 "退出登录", "安全退出", "注销", "教学管理", "menu")
+
+PROTOCOL_CAPABILITIES = {
+    "client": "qiangke/qk/adapters/kingo.py",
+    "stage": "FORMAL",
+    "supports_class_selection": True,
+    "supports_course_selection": False,
+    "supports_official_remaining": False,
+    "supports_official_readback_detail": False,
+    "supports_adjustment": False,
+}
 
 
-def session_alive(text: str, url: str = "", status: int = 200) -> bool:
-    """纯判据：主页响应是否代表有效登录态（不发登录请求，不消耗错误次数）。"""
+def session_alive(text: str, url: str = "", status: int = 200,
+                  expected_account: str | None = None) -> bool:
+    """纯判据：主页响应是否代表有效登录态（正向结构确认 + 排除失效/维护页）。"""
     if status != 200:
         return False
     u = (url or "").lower()
@@ -73,7 +88,14 @@ def session_alive(text: str, url: str = "", status: int = 200) -> bool:
     t = text or ""
     if len(t) < 500:
         return False
-    if any(w in t for w in DEAD_WORDS):
+    low = t.lower()
+    if any(w in t or w in low for w in DEAD_WORDS):
+        return False
+    if any(w in t or w in low for w in MAINTENANCE_WORDS):
+        return False
+    if not any(m in t or m in low for m in ALIVE_MARKERS):
+        return False
+    if expected_account and str(expected_account).strip() not in t:
         return False
     return True
 
@@ -798,4 +820,3 @@ class KingoAdapter(Adapter):
         if "login.action" in (url or "") or any(w in raw for w in has("auth", AUTH_WORDS)):
             return AUTH
         return ERR
-

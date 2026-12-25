@@ -13,7 +13,7 @@ kingo-live/config.json
 kingo-live/config.local.json
 kingo-live/config.*.local.json
 kingo-live/capture.har
-kingo-live/*.har
+*.har
 !kingo-live/capture.example.har
 kingo-live/probe-body.txt
 kingo-live/local-evidence/

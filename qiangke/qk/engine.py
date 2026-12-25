@@ -29,6 +29,7 @@ class Engine:
         self._lock = threading.Lock()
         self.opts = cfg.get("system") or {}
         self.policy = cfg.get("policy") or {}
+        self.dry_run = bool(self.policy.get("dry_run", False))
         self.solver = CaptchaSolver(self.opts.get("captcha"),
                                     log, img_dir=cfg.get("log_dir", "logs"))
         self.notifier = Notifier(cfg.get("notify") or {}, log)
@@ -79,8 +80,20 @@ class Engine:
                 jobs.append(t)
         for t in jobs:
             t.start()
+        budget = float(self.policy.get("max_seconds", 1800)) + 60.0
+        deadline = time.monotonic() + max(0.0, budget)
         for t in jobs:
-            t.join(timeout=float(self.policy.get("max_seconds", 1800)) + 60)
+            remaining = max(0.0, deadline - time.monotonic())
+            t.join(timeout=remaining)
+        still_alive = [t for t in jobs if t.is_alive()]
+        if still_alive:
+            self.stop.set()
+            for t in still_alive:
+                t.join(timeout=2.0)
+            lingering = [t for t in still_alive if t.is_alive()]
+            self.log.warning(
+                f"任务达到统一截止时间，已发出取消信号（仍有 {len(lingering)} 个线程未及时退出）"
+            )
         return self._dump()
 
     # ---------------- 内部 ----------------
@@ -160,9 +173,25 @@ class Engine:
         Even a FULL or AUTH response cannot authorize an automatic replay.
         """
         label = f"[{ad.acct.get('name')}/{course.get('name') or course.get('kch_id')}]"
+        if self.stop.is_set():
+            self._record_unsent(ad, course, UNKNOWN, "任务已取消，未发送选课提交")
+            return
         if getattr(ad, "blocked", False) or not getattr(ad, "logged_in", False):
             self.log.error(f"{label} 登录凭据不可用，未发送选课提交")
             self._record_unsent(ad, course, AUTH, "登录未完成或凭据被锁定，未发送请求")
+            return
+        if self.dry_run:
+            try:
+                if not isinstance(course, dict) or not (
+                        str(course.get("xkid") or "").strip()
+                        or str(course.get("jxb_ids") or "").strip()):
+                    raise ValueError("qiangke 需要明确教学班号，不能只凭课程名称提交")
+                self._intent_term()
+            except ValueError as exc:
+                self._record_unsent(ad, course, ERR, f"演练校验失败：{exc}")
+                return
+            self.log.info(f"{label} [DRY-RUN] 前置校验通过，按模拟模式阻断真实写入")
+            self._record_unsent(ad, course, "dry_run", "模拟模式（dry-run）：已完成前置检查，禁止真实提交")
             return
         db_path = (os.environ.get("KINGO_INTENT_DB")
                    or os.path.join(os.path.expanduser("~"),
@@ -241,4 +270,3 @@ class Engine:
             json.dump({"ok": ok, "all": self.results}, f, ensure_ascii=False, indent=2)
         self.log.info(f"结果写入 {path}")
         return self.results
-
