@@ -122,6 +122,34 @@ def is_selected(row: dict) -> bool:
     return ("选中" in st) or ("已选" in st)
 
 
+def remaining_seats(row: dict) -> Optional[int]:
+    """服务端直接给出的可选人数（优先 kxrs，回退 qdrs）；缺失返回 None。"""
+    for key in ("kxrs", "qdrs"):
+        raw = row.get(key)
+        if raw is not None and str(raw).strip() != "":
+            m = re.search(r"-?\d+", str(raw))
+            if m:
+                return int(m.group(0))
+    return None
+
+
+def official_selected_pairs(rows: list[dict]) -> frozenset[tuple[str, str]]:
+    """从官方正选表格（如 tableId=2568）提取精确 (kcdm, skbjdm) 已选集合。
+
+    仅接受显式选中且同时具备权威课程号与教学班号的行，供
+    `contracts.enrollment_evidence.verify_selection` 直接消费。
+    """
+    out: set[tuple[str, str]] = set()
+    for row in rows:
+        if not is_selected(row):
+            continue
+        cid = course_code(row)
+        cls = class_code(row)
+        if cid and cls:
+            out.add((cid, cls))
+    return frozenset(out)
+
+
 def build_items(rows: list[dict], tj: str = "0") -> str:
     """组装 `items` 字段：kcdm,rkjs,tj,true|...
 

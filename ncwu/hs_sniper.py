@@ -322,15 +322,23 @@ def parse_rows(html, tb):
         if not d:
             continue
         mm = re.match(r"\[([0-9A-Za-z]+)\]\s*(.*)", d.get("kc", ""))
-        if not mm:
+        if mm:
+            d["kcdm"] = mm.group(1)
+            d["kcmc"] = mm.group(2).strip()
+            d["skbjdm"] = d.get("curent_skbjdm") or d.get("skbjdm", "")
+        elif d.get("skbjdm"):
+            # 正选教学班表（如 tableId=6142）无 kc 列，但有完整 skbjdm（如 1500120002-007）
+            skbj = d["skbjdm"].strip()
+            d["kcdm"] = d.get("kcdm") or skbj.split("-", 1)[0]
+            d["kcmc"] = d.get("skbjmc", "").strip()
+            d["skbjdm"] = skbj
+        else:
             continue          # 青果的 E 续行：同教学班另一时间段，无余量
-        d["kcdm"] = mm.group(1)
-        d["kcmc"] = mm.group(2).strip()
         d["cap"] = _int(d.get("xkrssx"))
         one, _, two = d.get("xkrs", "").partition("/")
         d["taken"] = _int(one)
-        d["left"] = _int(d.get("qdrs"))
-        d["skbjdm"] = d.get("curent_skbjdm") or d.get("skbjdm", "")
+        raw_left = d.get("qdrs") if d.get("qdrs") not in (None, "") else d.get("kxrs")
+        d["left"] = _int(raw_left)
         rows.append(d)
     return rows, total
 

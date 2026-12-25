@@ -174,20 +174,27 @@ def find_list_path(obj: Any, prefix: str = "", depth: int = 0) -> Tuple[str, Lis
 def html_columns(body: str) -> Tuple[List[str], int]:
     heads = re.findall(r"<th[^>]*>(.*?)</th>", body, flags=re.I | re.S)
     clean = [re.sub(r"<[^>]+>", "", h).strip() for h in heads]
-    rows = len(re.findall(r"<tr[^>]*>", body, flags=re.I))
-    return [c for c in clean if c], max(0, rows - 1)
+    clean = [c for c in clean if c]
+    if not clean:
+        # Kingo DataTable.jsp uses <td id='head_<field>'> rather than <th>.
+        clean = re.findall(r"<td\b[^>]*\bid=['\"]head_([A-Za-z0-9_]+)['\"]",
+                           body, flags=re.I)
+    data_rows = len(re.findall(r"<tr\b[^>]*\bid=['\"]tr\d+['\"]", body, flags=re.I))
+    rows = data_rows if data_rows else max(0, len(re.findall(r"<tr[^>]*>", body, flags=re.I)) - 1)
+    return clean, rows
 
 
 COLUMN_HINTS: Dict[str, List[str]] = {
     "course_id": ["kcid", "kch", "courseid", "course_id", "courseno", "kcdm",
-                  "kcbm", "kcbh", "coursecode", "kcbh", "course", "kcdm"],
-    "class_id": ["skbj", "jxbh", "classid", "class_id", "teachingclassid",
-                 "teachclass", "bjdm", "xkbh", "jxbid", "classno", "skbh"],
+                  "kcbm", "kcbh", "coursecode", "course"],
+    "class_id": ["skbjdm", "curentskbjdm", "skbj", "jxbh", "classid", "class_id",
+                 "teachingclassid", "teachclass", "bjdm", "xkbh", "jxbid",
+                 "classno", "skbh"],
     "course_name": ["kcmc", "kcm", "coursename", "course_name", "coursetitle",
                     "kc", "name"],
-    "teacher": ["jsxm", "teacher", "teachername", "js", "xm", "teacher_name"],
-    "remain": ["kyl", "remain", "syyl", "surplus", "available", "kcyl",
-               "yl", "left", "rest", "capacity", "yuliang", "kyrs"],
+    "teacher": ["rkjs", "jsxm", "teacher", "teachername", "js", "xm", "teacher_name"],
+    "remain": ["kxrs", "qdrs", "kyl", "remain", "syyl", "surplus", "available",
+               "kcyl", "yl", "left", "rest", "capacity", "yuliang", "kyrs"],
 }
 
 
@@ -217,15 +224,19 @@ NOT_CATALOG = re.compile(
 CATALOG_URL = re.compile(
     r"catalog|course/list|courselist|kcxx|kclb|kccx|selectable|"
     r"xuanke|xk/list|/list\b|query|search|/kc/|course/query|"
-    r"available|kecheng|choose", re.I)
+    r"available|kecheng|choose|datatable\.jsp", re.I)
 SUBMIT_URL = re.compile(
     r"submit|save|/add\b|select|choose|xuanke|tijiao|/bc\b|operate|"
     r"enroll|/xk\b|insert|confirm", re.I)
+NOT_SUBMIT_URL = re.compile(
+    r"/(?:get|is|query|check|list)[A-Z]|getSelectLessonScore|isSelectable|"
+    r"getWsxkTimeRange|cancelElectiveCourse|datatable\.jsp|themeservlet|"
+    r"getUserDefinedMenus", re.I)
 ENROLL_URL = re.compile(
     r"selected|yixuan|mycourse|chosen|enrolled|selectedlist|"
     r"selcourse|myselect|/yx\b|result", re.I)
 BODY_FIELD_WORDS = re.compile(
-    r"kcid|skbj|jxbh|kch|jxbid|xnxq|kcmc|kyl|remain|courseid|classid", re.I)
+    r"kcid|skbj|jxbh|kch|jxbid|xnxq|kcmc|kyl|kxrs|qdrs|kcdm|remain|courseid|classid", re.I)
 
 FULL_MARKERS = ["已满", "名额已满", "无余量", "人数已满", "选课人数已满",
                 "no seat", "full", "no seats", "capacity"]
@@ -238,7 +249,6 @@ def score_all(cands: List[Candidate]) -> None:
     for c in cands:
         body_low = c.body[:20000].lower()
         url = c.path + "?" + urllib.parse.urlencode(c.query)
-        keys_blob = " ".join(c.row_keys + list(c.params.keys())).lower()
         s = {"catalog": 0, "submit": 0, "enrollment": 0}
         r: Dict[str, List[str]] = {"catalog": [], "submit": [], "enrollment": []}
 
@@ -255,6 +265,7 @@ def score_all(cands: List[Candidate]) -> None:
         if heads:
             c.row_keys, c.row_count = heads, nrows
             c.tags.append("html_table")
+        keys_blob = " ".join(c.row_keys + list(c.params.keys())).lower()
 
         if c.row_count > 0 and c.row_keys:
             s["catalog"] += 6
@@ -265,17 +276,29 @@ def score_all(cands: List[Candidate]) -> None:
             r["catalog"].append("course/class field names present")
             s["submit"] += 3
             s["enrollment"] += 3
-        if re.search(r"kyl|remain|surplus|余量|ky", keys_blob, re.I):
+        if re.search(r"kyl|kxrs|qdrs|remain|surplus|余量|ky", keys_blob, re.I):
             s["catalog"] += 3
             r["catalog"].append("seat-remaining column present")
+        if "xk_status" in keys_blob and ("选中" in c.body or "已选" in c.body):
+            s["enrollment"] += 5
+            r["enrollment"].append("official selected-status table (xk_status)")
+            c.tags.append("kingo_selected_status")
 
         # --- URL / method ---------------------------------------------------
         if CATALOG_URL.search(url):
             s["catalog"] += 3
             r["catalog"].append("URL looks like a course query")
-        if SUBMIT_URL.search(url):
+        if SUBMIT_URL.search(url) and not NOT_SUBMIT_URL.search(c.path):
             s["submit"] += 3
             r["submit"].append("URL looks like a write action")
+        if re.search(r"saveElectiveCourse|saveData|addXk", url, re.I):
+            s["submit"] += 5
+            r["submit"].append("explicit Kingo enrollment write action")
+        if NOT_SUBMIT_URL.search(c.path):
+            s["submit"] -= 4
+            r["submit"].append("read-only/cancel/query endpoint (not enrollment submit)")
+            if "cancelElectiveCourse" in c.path:
+                c.tags.append("kingo_cancel_action")
         if ENROLL_URL.search(url):
             s["enrollment"] += 4
             r["enrollment"].append("URL looks like an enrolled-course list")
@@ -288,6 +311,11 @@ def score_all(cands: List[Candidate]) -> None:
         if c.params:
             s["submit"] += 2
             r["submit"].append(f"has postData ({len(c.params)} fields)")
+            if {"params", "token", "timestamp"} <= set(c.params.keys()):
+                c.tags.append("kingo_des_envelope")
+                if not NOT_SUBMIT_URL.search(c.path):
+                    s["submit"] += 4
+                    r["submit"].append("Kingo DES encrypted payload envelope")
         if any("xnxq" in k.lower() for k in list(c.params) + [k for k, _ in c.query]):
             s["catalog"] += 1
             s["submit"] += 1

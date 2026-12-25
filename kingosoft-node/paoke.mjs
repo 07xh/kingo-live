@@ -8,13 +8,15 @@
  *   ① 初始化   POST /jw/common/getWsxkTimeRange.action?xktype=2
  *                → xh / xn / xqM / lcid / qssj / jssj（选课窗口起止）
  *   ② 课程表   GET  /student/wsxk.zx.html?menucode=S2020202  → 取 tableId
- *              POST /taglib/DataTable.jsp?tableId=<tid>       → 课程行（含 skbjdm、余量）
- *   ③ 选课弹窗 GET  /student/report/wsxk.zx_promt.jsp?params=enc(...)&token&timestamp
+ *              POST /taglib/DataTable.jsp?tableId=<tid>&fre=1 → 课程行（含 skbjdm、xk_status 选中回查）
+ *   ③ 前置校验 POST /jw/common/isSelectableSkbjdm.action      → 校验课程是否可选
+ *      选课弹窗 GET  /student/report/wsxk.zx_promt.jsp?params=enc(...)&token&timestamp
  *                → ActionForm 全量真实值 + 上课班级 tableId
- *   ④ 班级表   /taglib/DataTable.jsp?tableId=<tid2>&fre=1&xn&xq_m&xh&kcdm&...
+ *   ④ 班级表   POST /taglib/DataTable.jsp?tableId=<tid2>&fre=1&xn&xq_m&xh&kcdm&...
+ *                → 教学班行（含服务端 kxrs 可选人数、skbjdm）
  *   ⑤ 提交     POST /jw/common/saveElectiveCourse.action
  *                body = params=base64(DES(serializedForm)) & token & timestamp
- *   ⑥ 退选     POST /jw/common/cancelElectiveCourse.action    (xktype=5)
+ *   ⑥ 退选     POST /jw/common/cancelElectiveCourse.action    (正选页 xktype=2，退选页 xktype=5)
  *
  * 用法:
  *   node paoke.mjs import <xxx.har>        从浏览器 HAR 导入 cookie，免密码
@@ -145,7 +147,7 @@ function parseJSON(t) {
 
 // ============ 解析 ============
 /** 把 DataTable 的 <tr id='trN'> 解析成 [{单元格 name: 文本}] */
-function parseRows(html) {
+export function parseRows(html) {
   const body = (html.match(/id=["']sdTable_tbody["'][^>]*>([\s\S]*?)<\/tbody>/) || [, ''])[1];
   const trs = body.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || [];
   const out = [];
@@ -160,7 +162,7 @@ function parseRows(html) {
 }
 
 /** 解析页面内 ActionForm 的 input，保持 DOM 顺序 */
-function parseForm(html) {
+export function parseForm(html) {
   const i = html.search(/id=["']ActionForm["']/);
   const seg = i >= 0 ? html.slice(i) : html;
   const end = seg.search(/<\/form>/);
@@ -181,10 +183,14 @@ function parseForm(html) {
 }
 
 /** 表单序列化：去 FormBean 前缀 → URL 编码 → & 连接（等价 jQuery.serialize） */
-function serialize(fields) {
+export function serialize(fields) {
   return fields
     .map(([n, v]) => `${jqEnc(n.replace(/^electiveCourseForm\./, ''))}=${jqEnc(v)}`)
     .join('&');
+}
+/** 保留原始字段名（如 electiveCourseForm.*）的序列化，用于班级表 POST */
+export function serializeRaw(fields) {
+  return fields.map(([n, v]) => `${jqEnc(n)}=${jqEnc(v)}`).join('&');
 }
 const setField = (fields, name, value, append = false) => {
   const hit = fields.find(([n]) => n === name || n === 'electiveCourseForm.' + name);
@@ -212,6 +218,7 @@ async function initSession(sess) {
     lcid: res.lcid ?? sess.lcid,
     nj: res.nj ?? sess.nj,
     zydm: res.zydm ?? sess.zydm,
+    yxbdm: res.yxbdm ?? sess.yxbdm,
     qssj: res.qssj ?? sess.qssj,
     jssj: res.jssj ?? sess.jssj,
     xfsx: res.xfsx ?? sess.xfsx,
@@ -223,66 +230,133 @@ async function initSession(sess) {
 }
 
 // ============ ② 课程列表 ============
+export function buildCourseListBody(sess, kclb1 = '', kclb2 = '') {
+  const yxbdm = sess.yxbdm || '05';
+  const nj = sess.nj || '';
+  const zydm = sess.zydm || '';
+  return [
+    'xktype=2',
+    `xh=${jqEnc(sess.xh || '')}`,
+    `xn=${jqEnc(sess.xn || '')}`,
+    `xq=${jqEnc(sess.xq || '')}`,
+    `nj=${jqEnc(nj)}`,
+    `zydm=${jqEnc(zydm)}`,
+    `yxbdm=${jqEnc(yxbdm)}`,
+    '_kcfw=zxbnj',
+    'items=',
+    'is_xjls=0',
+    'sfbd=0',
+    `lcid=${jqEnc(sess.lcid || '')}`,
+    'djs=undefined',
+    'kxkc=1',
+    'xxkckzfs=0',
+    'yxkzyfxxk=0',
+    'yxsjct=0',
+    'initQry=0',
+    `xfsx=${jqEnc(sess.xfsx ?? 'undefined')}`,
+    `mssx=${jqEnc(sess.mssx ?? 'undefined')}`,
+    'hidkcmc=',
+    'btnFilter=%C0%E0%B1%F0%B9%FD%C2%CB',
+    `btnSubmit=${GBK_SUBMIT}`,
+    'kcfw=zxbnj',
+    `sel_yxb=${jqEnc(yxbdm)}`,
+    `njzy=${jqEnc(`${nj}|${zydm}`)}`,
+    `lbgl=${jqEnc(kclb1)}`,
+    `kcsx=${jqEnc(kclb2)}`,
+    'kcmc=',
+    'xwxmkc=on',
+    'menucode_current=' + MENUCODE,
+  ].join('&');
+}
+
 async function fetchCourseList(sess, kclb1 = '', kclb2 = '') {
   const page = await get('/student/wsxk.zx.html?menucode=' + MENUCODE, sess);
   if (!page.text.includes('ActionForm')) throw new Error('正选页异常（会话失效？）: ' + page.text.slice(0, 120));
   const tid = (page.text.match(/DataTable\.jsp\?tableId=(\d+)/) || [, ''])[1];
   if (!tid) throw new Error('未从正选页取到 tableId');
 
-  const body = [
-    'initQry=1', 'xktype=2',
-    `xn=${sess.xn}`, `xq=${sess.xq}`, `nj=${sess.nj || ''}`,
-    'pycc=05', 'dwh=05', `zydm=${sess.zydm || ''}`,
-    `kclb1=${kclb1}`, `kclb2=${kclb2}`, 'isbyk=', 'items=',
-    `xnxq=${sess.xn}%2C${sess.xq}`,
-    `btnSubmit=${GBK_SUBMIT}`,
-    'sel_kclb1=', 'sel_kc=', 'sel_rkjs=',
-    'menucode_current=' + MENUCODE,
-  ].join('&');
-
-  const r = await post(`/taglib/DataTable.jsp?tableId=${tid}&clientWidth=1210`, body, sess,
-    BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE);
+  const body = buildCourseListBody(sess, kclb1, kclb2);
+  const r = await post(`/taglib/DataTable.jsp?tableId=${tid}&fre=1`, body, sess,
+    BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1');
   return { tid, html: r.text, rows: parseRows(r.text) };
 }
 
-// ============ ③ 选课弹窗 ============
+/** 从正选列表（tableId=2568）提取官方逐课程已选记录（xk_status=选中 且具备精确 kcdm/skbjdm） */
+export function extractOfficialSelected(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const status = String(r.xk_status || '');
+    if (!/选中|已选/.test(status)) continue;
+    const kcdm = String(r.kcdm || '').trim()
+      || ((String(r.kc || '').match(/^\[([^\]]+)\]/) || [, ''])[1] || '').trim();
+    const skbjdm = String(r.skbjdm || '').trim();
+    if (!kcdm || !skbjdm) continue;
+    out.push({
+      kcdm,
+      skbjdm,
+      kcmc: String(r.kc || '').replace(/^\[[^\]]*\]\s*/, '').trim(),
+      skbjmc: String(r.skbjmc || '').trim(),
+      rkjs: String(r.rkjs || '').trim(),
+      xk_status: status.trim(),
+    });
+  }
+  return out;
+}
+
+// ============ ③ 前置校验与选课弹窗 ============
+async function checkSelectable(sess, kcdm) {
+  const body = `xn=${jqEnc(sess.xn || '')}&xq_m=${jqEnc(sess.xq || '')}&xh=${jqEnc(sess.xh || '')}&kcdm=${jqEnc(kcdm)}`;
+  const r = await post('/jw/common/isSelectableSkbjdm.action', body, sess,
+    BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1');
+  const j = parseJSON(r.text) || {};
+  return { ok: String(j.status) === '200', status: String(j.status || ''), message: String(j.message || ''), raw: r.text };
+}
+
 async function fetchPromt(sess, kcdm, xf = '') {
   const plain = [
     `kcdm=${kcdm}`, `xh=${sess.xh}`, `xn=${sess.xn}`, `xq=${sess.xq}`,
     'checked=false', 'skbjdm=', `nj=${sess.nj || ''}`, `zydm=${sess.zydm || ''}`,
-    'xsbjdm=', 'kclb1=', 'kclb2=', 'khfs=', `xf=${xf || sess.xf || '0'}`,
+    `xsbjdm=${sess.xsbjdm || ''}`, 'kclb1=', 'kclb2=', 'khfs=', `xf=${xf || sess.xf || '0'}`,
     'xktype=2', `lcid=${sess.lcid}`, 'xxkckzfs=0', 'yxsjct=0', 'yxkzyfxxk=0',
     'isbuybook=', 'iscx=', 'isyxtj=', 'kcfw=zxbnj', 'kclb3=', 'xfsx=', 'mssx=',
   ].join('&');
   const body = await seal(plain, sess);
-  const r = await get(`/student/report/wsxk.zx_promt.jsp?${body}`, sess,
-    BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE);
+  const promtUrl = `/student/report/wsxk.zx_promt.jsp?${body}`;
+  const r = await get(promtUrl, sess,
+    BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1');
   if (!r.text.includes('ActionForm')) throw new Error('弹窗页异常: ' + r.text.slice(0, 200));
-  return { html: r.text, fields: parseForm(r.text) };
+  return { html: r.text, fields: parseForm(r.text), promtUrl };
 }
 
-/** ④ 上课班级列表 */
-async function fetchSkbList(sess, kcdm, promtHtml) {
+/** ④ 上课班级列表（与真包一致走 POST + ActionForm 序列化体） */
+async function fetchSkbList(sess, kcdm, promtHtml, promtFields = [], promtUrl = '/student/report/wsxk.zx_promt.jsp') {
   const tid = (promtHtml.match(/DataTable\.jsp\?tableId=(\d+)/) || [, ''])[1];
   if (!tid) return { tid: '', rows: [] };
   const qs = [
     `xn=${sess.xn}`, `xq_m=${sess.xq}`, `xh=${sess.xh}`, `kcdm=${kcdm}`,
-    'skbjdm=', 'xktype=2', 'kcfw=zxbnj', 'isyxkc=false', `lcid=${sess.lcid}`, 'xsbjdm=',
+    'skbjdm=', 'xktype=2', 'kcfw=zxbnj', 'isyxkc=false', `lcid=${sess.lcid}`, `xsbjdm=${sess.xsbjdm || ''}`,
   ].join('&');
-  const r = await get(`/taglib/DataTable.jsp?tableId=${tid}&fre=1&${qs}`, sess,
-    BASE + '/student/report/wsxk.zx_promt.jsp');
+  const formFields = promtFields.length ? [...promtFields, ['menucode_current', MENUCODE]] : [];
+  const body = serializeRaw(formFields);
+  const r = await post(`/taglib/DataTable.jsp?tableId=${tid}&fre=1&${qs}`, body, sess,
+    BASE + promtUrl);
   return { tid, rows: parseRows(r.text) };
 }
 
-/** 从 "已选/免听" 字段（如 123/0）解析已选人数，配合 xkrssx(限选) 算余量 */
-function capacity(row) {
+/** 余量解析：优先服务端已算好的 kxrs / qdrs，缺失时回退 xkrssx - xkrs */
+export function capacity(row) {
   const lim = Number((row.xkrssx || '').replace(/[^\d]/g, '')) || 0;
   const picked = Number(String(row.xkrs || '').split('/')[0].replace(/[^\d]/g, '')) || 0;
+  const direct = row.kxrs ?? row.qdrs;
+  if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
+    const m = String(direct).match(/-?\d+/);
+    if (m) return { lim, picked, left: Number(m[0]) };
+  }
   return { lim, picked, left: lim ? lim - picked : 0 };
 }
 
 // ============ ⑤ 提交选课 ============
-function buildElectPlain(fields, { skbjdm, skbzdm, outnumber, zfx_m }) {
+export function buildElectPlain(fields, { skbjdm, skbzdm, outnumber, zfx_m }) {
   setField(fields, 'skbjdm', skbjdm || '');
   setField(fields, 'skbzdm', skbzdm || '');
   setField(fields, 'outnumber', outnumber ?? '0');
@@ -296,7 +370,7 @@ function buildElectPlain(fields, { skbjdm, skbzdm, outnumber, zfx_m }) {
   return serialize(fields);
 }
 
-function verdict(text) {
+export function verdict(text) {
   if (/请求太过频繁|访问频繁|稍后再试/.test(text)) return { code: 'THROTTLE', msg: '服务端频控，需退避' };
   const j = parseJSON(text) || {};
   const status = String(j.status || '');
@@ -351,13 +425,13 @@ function cmdImport(harPath) {
   for (const e of jw) {
     const u = new URL(e.request.url);
     const q = new URLSearchParams(u.search);
-    for (const k of ['xh', 'xn', 'xq', 'xq_m', 'nj', 'zydm', 'lcid']) {
+    for (const k of ['xh', 'xn', 'xq', 'xq_m', 'nj', 'zydm', 'lcid', 'xsbjdm']) {
       const v = q.get(k);
       if (v && !sess[k]) sess[k] = v;
     }
     const pd = e.request.postData?.text || '';
     const pq = new URLSearchParams(pd);
-    for (const k of ['xh', 'xn', 'xq', 'nj', 'zydm', 'pycc', 'dwh']) {
+    for (const k of ['xh', 'xn', 'xq', 'nj', 'zydm', 'yxbdm', 'pycc', 'dwh']) {
       const v = pq.get(k);
       if (v && !sess[k]) sess[k] = v;
     }
@@ -450,8 +524,10 @@ async function cmdList(sess, kclb1 = '') {
 }
 
 async function cmdSkb(sess, kcdm, xf) {
+  const chk = await checkSelectable(sess, kcdm);
+  if (!chk.ok && chk.message) console.log(`[前置校验] status=${chk.status} ${chk.message}`);
   const p = await fetchPromt(sess, kcdm, xf);
-  const { tid, rows } = await fetchSkbList(sess, kcdm, p.html);
+  const { tid, rows } = await fetchSkbList(sess, kcdm, p.html, p.fields, p.promtUrl);
   console.log(`课程 ${kcdm}  弹窗页 ${p.html.length}B  班级表 tableId=${tid}  共 ${rows.length} 个上课班\n`);
   if (!rows.length) {
     console.log('该课程无可选上课班（可能已选满 / 已选过 / 不开放）');
@@ -476,13 +552,17 @@ function resolveTarget(arg) {
  * 之后每次重试只走 seal()+POST，把单次开销从 4 个请求压到 3 个。
  */
 async function prepareElect(sess, kcdm, skbjdm, xf) {
+  const chk = await checkSelectable(sess, kcdm);
+  if (!chk.ok && chk.status && chk.status !== '200') {
+    return { error: `前置校验拒绝 (${chk.status}): ${chk.message || '课程当前不可选'}`, terminal: true };
+  }
   const p = await fetchPromt(sess, kcdm, xf);
   const f = p.fields;
   if (!f.length) return { error: 'ActionForm 解析为空' };
 
   let skb = skbjdm, skbzdm = '', outnumber = '0', zfx = '0';
   if (!skb) {
-    const { rows } = await fetchSkbList(sess, kcdm, p.html);
+    const { rows } = await fetchSkbList(sess, kcdm, p.html, p.fields, p.promtUrl);
     if (!rows.length) return { error: `该课程当前无可选上课班（0 个班）`, terminal: true };
     const cand = rows
       .map((r) => ({ r, c: capacity(r) }))
@@ -648,14 +728,17 @@ async function cmdMy(sess) {
   }
 }
 
-async function cmdDrop(sess, kcdm, skbjdm, skbzdm) {
+async function cmdDrop(sess, kcdm, skbjdm, skbzdm, xktype = '2') {
+  const xt = String(xktype || '2');
   const plain = [
     `xn=${sess.xn}`, `xq=${sess.xq}`, `xh=${sess.xh}`, `kcdm=${kcdm}`,
-    `skbjdm=${skbjdm}`, `skbzdm=${skbzdm || ''}`, `lcid=${sess.lcid}`, 'xktype=5',
+    `skbjdm=${skbjdm}`, `skbzdm=${skbzdm || ''}`, `lcid=${sess.lcid}`, `xktype=${xt}`,
   ].join('&');
   const body = await seal(plain, sess);
-  const r = await post('/jw/common/cancelElectiveCourse.action', body, sess,
-    BASE + '/student/wsxk.tx.nopre.html?menucode=' + MENUCODE);
+  const ref = xt === '5'
+    ? BASE + '/student/wsxk.tx.nopre.html?menucode=' + MENUCODE
+    : BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1';
+  const r = await post('/jw/common/cancelElectiveCourse.action', body, sess, ref);
   console.log(verdict(r.text));
   console.log(r.text.slice(0, 300));
 }
@@ -706,7 +789,8 @@ const opt = (k, d) => {
 };
 const has = (k) => args.some((a) => a === '--' + k || a.startsWith('--' + k + '='));
 
-(async () => {
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) (async () => {
   if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
 
   if (!cmd || cmd === '-h' || cmd === '--help') {
@@ -733,7 +817,7 @@ const has = (k) => args.some((a) => a === '--' + k || a.startsWith('--' + k + '=
       });
     case 'watch': return cmdWatch(sess, args[0], Number(args[1]) || 3);
     case 'my': return cmdMy(sess);
-    case 'drop': return cmdDrop(sess, args[0], args[1], args[2]);
+    case 'drop': return cmdDrop(sess, args[0], args[1], args[2], opt('xktype', '2'));
     case 'raw': return cmdRaw(sess, args[0], args.slice(1).join(' '));
     default:
       console.error('未知命令: ' + cmd + '（跑 node paoke.mjs 看帮助）');

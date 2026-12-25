@@ -39,6 +39,6 @@ jobs:
           node --check contracts/node_shared_intent.mjs
       - name: Run synthetic identity, readback and transport evidence tests
         shell: bash
-        run: node --test contracts/tests/test_node_receipt_contract.mjs contracts/tests/test_cross_client_identity.mjs contracts/tests/test_node_shared_intent.mjs
+        run: node --test contracts/tests/test_node_receipt_contract.mjs contracts/tests/test_cross_client_identity.mjs contracts/tests/test_node_shared_intent.mjs contracts/tests/test_paoke_protocol_alignment.mjs
       - name: Verify original Python SQLite journal contract
         run: python -m unittest contracts.tests.test_intent_bridge

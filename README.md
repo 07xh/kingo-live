@@ -151,6 +151,7 @@ python windows_gui.py
 
 ## 相关文档
 
+- [docs/audit-2026-12-25-har-alignment.md](docs/audit-2026-12-25-har-alignment.md) — 正选（`xktype=2`）脱敏 HAR 协议审查与多模块对齐记录
 - [docs/audit-2026-11-13.md](docs/audit-2026-11-13.md) — 审查报告与执行语义说明
 - [docs/integration-windows-readonly.md](docs/integration-windows-readonly.md) — Windows 只读客户端整合范围与验证
 - [docs/legacy-windows-sync-2026-11-13.md](docs/legacy-windows-sync-2026-11-13.md) — 历史 Windows HAR 草案同步说明
