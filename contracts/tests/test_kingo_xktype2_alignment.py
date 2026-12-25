@@ -72,6 +72,15 @@ SYNTHETIC_TABLE_2568_SELECTED = """<script>parent.showTotalRecord('2568','1');</
 
 
 class KingoXktype2AlignmentTests(unittest.TestCase):
+    def test_negative_status_and_uncertain_capacity(self):
+        for status in ("未选中", "未被选中", "选中失败", "已选满", "", None):
+            row = {"kcdm": "01", "skbjdm": "01-003", "xk_status": status}
+            self.assertFalse(kingo_xk.official_selected_pairs([row]))
+        for value in ("1", "-1", "3/4", "余2", "1000001"):
+            self.assertIsNone(kingo_xk.remaining_seats({"kxrs": value, "qdrs": "0"}))
+        self.assertEqual(kingo_xk.remaining_seats({"kxrs": " ", "qdrs": "0"}), 0)
+        self.assertEqual(kingo_xk.remaining_seats({"kxrs": "4"}), 4)
+
     def test_har_to_schema_classifies_kingo_endpoints_accurately(self) -> None:
         har = {
             "log": {

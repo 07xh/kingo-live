@@ -278,7 +278,9 @@ def score_all(cands: List[Candidate]) -> None:
         if re.search(r"kyl|kxrs|qdrs|remain|surplus|余量|ky", keys_blob, re.I):
             s["catalog"] += 3
             r["catalog"].append("seat-remaining column present")
-        if "xk_status" in keys_blob and ("选中" in c.body or "已选" in c.body):
+        if "xk_status" in keys_blob and re.search(
+                r"""<td\b[^>]*\b(?:name|id)=["'](?:tr\d+_)?xk_status["'][^>]*>\s*(?:选中|已选)\s*</td>""",
+                c.body, re.I):
             s["enrollment"] += 5
             r["enrollment"].append("official selected-status table (xk_status)")
             c.tags.append("kingo_selected_status")

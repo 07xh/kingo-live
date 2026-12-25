@@ -491,7 +491,8 @@ class KingoAdapter(Adapter):
         except UnicodeDecodeError:
             html = raw.decode("utf-8", "ignore")
         _, rows = X.parse_table(html)
-        info.update(total=X.total_records(html), rows=rows, form=form, html=html)
+        info.update(total=X.total_records(html), rows=rows, form=form, html=html,
+                    selected_pairs=sorted(X.official_selected_pairs(rows)))
         return info
 
     def submit_pre_elect(self, rows: list, action: str = "", page: str = "",
@@ -629,6 +630,7 @@ class KingoAdapter(Adapter):
                     "xkid": X.class_code(r),
                     "kch_id": X.course_code(r),
                     "status": r.get("xk_status", ""),
+                    "remaining": X.remaining_seats(r),
                     "raw": r,
                 })
             break

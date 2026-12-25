@@ -602,6 +602,48 @@ class Attempt:
             self.tx_ms = (self.tx_ms or 0.0) + r.tx_ms
 
 
+class _ScopeFields(HTMLParser):
+    """Only named hidden controls in the actual response bind HTML evidence."""
+    def __init__(self):
+        super().__init__()
+        self.fields = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "input":
+            return
+        values = dict(attrs)
+        kind = (values.get("type") or "").lower()
+        if kind == "password":
+            raise ValueError("登录页不能用于回查")
+        if kind == "hidden":
+            self.fields.setdefault(values.get("name"), []).append(values.get("value"))
+
+
+def _html_enrollments(body, en):
+    from qiangke.qk.kingo_xk import (class_code, course_code, official_selected_pairs,
+                                     parse_table, total_records)
+    scope = _ScopeFields()
+    scope.feed(body)
+    scope.close()
+    account, term = en["response_account_path"], en["response_semester_path"]
+    if (account == term or scope.fields.get(account) != [en["account_scope"]]
+            or scope.fields.get(term) != [en["semester"]]):
+        raise ValueError("HTML 回查身份不唯一或学期不匹配")
+    _, rows = parse_table(body)
+    if not rows or len(rows) > 3000 or total_records(body) != len(rows):
+        raise ValueError("官方表格不完整或未识别")
+    seen = set()
+    for row in rows:
+        key = (course_code(row), class_code(row))
+        if not key[0] or key in seen or row.get("xk_status") not in {
+                "选中", "已选", "未选", "未选中", "已退选", "已满"}:
+            raise ValueError("官方记录状态或身份不明确")
+        if not key[1] and row["xk_status"] in {"选中", "已选"}:
+            raise ValueError("已选记录缺少教学班号")
+        seen.add(key)
+    return official_selected_pairs(rows)
+
+
 class Engine:
     def __init__(self, cfg: dict, records_path: str = "kingo-records.jsonl"):
         self.cfg = cfg
@@ -803,8 +845,10 @@ class Engine:
         en = self.cfg["enrollment"]
         # Never accept an operator-provided account/term assertion alone:
         # extract BOTH identifiers from the same official JSON response.
+        if en.get("format") == "html":
+            return _html_enrollments(r.body.decode(en.get("encoding", "utf-8")), en)
         if en.get("format", "json") != "json":
-            raise ValueError("HTML readback lacks verified identity binding")
+            raise ValueError("未知回查格式")
         body = r.body.decode(en.get("encoding", "utf-8"), errors="replace")
         raw = json.loads(body)
         seen_account = dig(raw, en["response_account_path"])

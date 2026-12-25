@@ -35,6 +35,27 @@ class JournalTests(unittest.TestCase):
 
 
 class ScopeTests(unittest.TestCase):
+    def test_html_requires_unique_scope_complete_list_and_positive_status(self):
+        engine = object.__new__(lc.Engine)
+        engine.cfg = {"account_scope": "U", "xnxq": "T", "enrollment": {
+            "official_verified": True, "account_scope": "U", "semester": "T",
+            "response_account_path": "account", "response_semester_path": "term",
+            "format": "html"}}
+        body = """<input type="hidden" name="account" value="U">
+        <input type="hidden" name="term" value="T">
+        <tr id="tr1"><td name="kcdm">01</td><td name="skbjdm">01-02</td>
+        <td name="xk_status">选中</td></tr>showTotalRecord('1','1')"""
+        def read(html):
+            return engine._official_records(lc.RawResponse(200, {}, html.encode()))
+        self.assertEqual(read(body), {("01", "01-02")})
+        self.assertFalse(read(body.replace("选中", "未选中")))
+        for broken in (body.replace('"U"', '"V"'), body.replace('"T"', '"S"'),
+                       body + body, body.replace("选中", "选中失败"),
+                       body.replace("'1','1'", "'1','2'")):
+            with self.assertRaises(ValueError):
+                read(broken)
+
+
     def test_account_and_term_must_match_journal_scope(self):
         with tempfile.TemporaryDirectory() as d:
             path = str(Path(d) / "intent.jsonl")

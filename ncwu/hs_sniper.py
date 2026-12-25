@@ -38,7 +38,7 @@ hs_sniper.py —— 华水青果抢课引擎（门禁 / 盯量 / 校时 / 开火
   "xktype": "1",
   "source": "pre",
   "targets": [
-    {"kcdm": "0400111101", "name": "工程制图", "skbjdm": "002"},
+    {"kcdm": "0400111101", "name": "工程制图"},
     {"kcdm": "0800120005", "name": "Python程序设计"}
   ],
   "concurrency": 3,
@@ -73,6 +73,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qiangke.qk.intent_journal import IntentJournal
+from qiangke.qk.kingo_xk import remaining_seats
 from contracts.enrollment_evidence import pending_receipt, VerificationState
 from contracts.channel_guard import assert_real_submit_channel, CHANNEL_JW_WEB
 
@@ -329,7 +330,7 @@ def parse_rows(html, tb):
         if mm:
             d["kcdm"] = mm.group(1)
             d["kcmc"] = mm.group(2).strip()
-            d["skbjdm"] = d.get("curent_skbjdm") or d.get("skbjdm", "")
+            d["skbjdm"] = d.get("skbjdm") or d.get("curent_skbjdm", "")
         elif d.get("skbjdm"):
             # 正选教学班表（如 tableId=6142）无 kc 列，但有完整 skbjdm（如 1500120002-007）
             skbj = d["skbjdm"].strip()
@@ -341,8 +342,7 @@ def parse_rows(html, tb):
         d["cap"] = _int(d.get("xkrssx"))
         one, _, two = d.get("xkrs", "").partition("/")
         d["taken"] = _int(one)
-        raw_left = d.get("qdrs") if d.get("qdrs") not in (None, "") else d.get("kxrs")
-        d["left"] = _int(raw_left)
+        d["left"] = remaining_seats(d)
         rows.append(d)
     return rows, total
 
@@ -604,7 +604,8 @@ class Sniper:
         return len(self.pool)
 
     def fire(self, kcdm, skbjdm="", conc=None, tj=None):
-        if str(skbjdm or "").strip():
+        self.delivery = "blocked"
+        if str(self.cfg.get("xktype", "1")) != "1" or str(skbjdm or "").strip():
             log("保护", "教学班号没有进入预选提交载荷，禁止按指定班提交", "31")
             return None
         # This standalone engine cannot infer success from HTTP 200 or a count.
@@ -633,6 +634,7 @@ class Sniper:
         if not reserved:
             log("保护", "该课程存在待核验的历史提交，禁止跨重启重发", "31")
             return None
+        self.delivery = "pending"
         conc = 1  # A target gets one physical write; parallel duplicates are unsafe.
         # tj（允许调剂）建议开 1：items 里只有 kcdm 没有 skbjdm，
         # 说明班次是服务端按「限选人数 + 调剂」自己分配的。开 1 等于
@@ -695,6 +697,10 @@ class Sniper:
             log("退出", "没配 targets，只做扫量。加 targets 才能自动开火。", "33")
             return
 
+        if (str(self.cfg.get("xktype", "1")) != "1" or
+                any(str(t.get("skbjdm") or "").strip() or not t.get("kcdm") for t in targets)):
+            log("保护", "预选仅支持按课程提交，指定教学班或非预选计划未发送", "31")
+            return 2
         interval = float(self.cfg.get("watch_interval", 1.2))
         max_attempts = int(self.cfg.get("max_attempts", 40))
         attempts = {}
@@ -760,10 +766,22 @@ class Sniper:
                 fired = True
                 if not getattr(self, "pool", None):
                     self.warmup(int(self.cfg.get("concurrency", 3)))
-                outcome = self.fire(kcdm, pick["skbjdm"])
+                # Only explicit course-level plans reach this path.
+                previous = self.xh, self.xn, self.xq
+                if not self.prepare() or previous != (self.xh, self.xn, self.xq):
+                    log("保护", "账号、学期或窗口变化，未发送", "31")
+                    return 2
+                official = self.gate_info.get("result") or {}
+                if any(official.get(key) in (None, "") for key in ("xh", "xn", "xqM")):
+                    log("保护", "官方身份缺失，未发送", "31")
+                    return 2
+                outcome = self.fire(kcdm)
+                if self.delivery == "blocked":
+                    log("保护", "未发送，请检查窗口和历史记录", "31")
+                    return 2
                 if outcome is None:
                     log("暂停", "提交结果待官方已选课程逐项核验，停止自动重发", "33")
-                    return
+                    return 3
                 if outcome:
                     self.done.add(kcdm)
                     log("完成", f"{kcdm} {pick['kcmc']} 已进袋", "32")
@@ -874,9 +892,9 @@ def main():
         s.sync()
         s.warmup(int(cfg.get("concurrency", 3)))
         ok = s.fire(args.fire, args.skbjdm)
-        sys.exit(0 if ok else 1)
+        sys.exit(0 if ok else (3 if s.delivery == "pending" else 2))
 
-    s.run(at=args.at, once=args.scan)
+    sys.exit(s.run(at=args.at, once=args.scan) or 0)
 
 
 if __name__ == "__main__":

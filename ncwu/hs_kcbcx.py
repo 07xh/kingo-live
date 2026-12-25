@@ -52,6 +52,8 @@ import os
 from pathlib import Path
 import re
 import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qiangke.qk.kingo_xk import remaining_seats
 import time
 import urllib.parse
 import urllib.request
@@ -181,10 +183,7 @@ def parse_plan(html):
         d["mian"] = _int(two)
 
         d["cap"] = _int(d.get("xkrssx", ""))      # 限选人数
-        d["left"] = _server_remaining(d.get("qdrs", ""))  # 严格读取 qdrs，否则余量未知
-        # Never synthesize qdrs from capacity - enrolled: the server's
-        # available-seat number can legitimately disagree with that subtraction.
-        # A missing qdrs must remain unknown, not falsely full/open.
+        d["left"] = remaining_seats(d)
         d["skbjdm"] = d.get("curent_skbjdm") or d.get("skbjdm", "")
         rows.append(d)
     return rows, total
@@ -198,11 +197,7 @@ def _int(s):
 
 def _server_remaining(value):
     """Use only an explicit nonnegative server count (not a text fragment)."""
-    text = "" if value is None else str(value).strip()
-    if not text or not text.isascii() or not text.isdecimal():
-        return None
-    number = int(text)
-    return number if number <= 1000000 else None
+    return remaining_seats({"qdrs": value})
 
 
 # ─────────────────────────── 输出 ───────────────────────────

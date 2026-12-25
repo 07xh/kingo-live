@@ -8,7 +8,7 @@
 [![Node Contract Offline](https://github.com/07xh/kingo-live/actions/workflows/node-contract-offline.yml/badge.svg)](https://github.com/07xh/kingo-live/actions/workflows/node-contract-offline.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)
-![Zero Dependencies](https://img.shields.io/badge/Dependencies-Stdlib%20Only-2ea44f)
+
 
 [项目简介](#项目简介) · [核心模块](#核心模块) · [架构与目录](#技术架构与目录结构) · [快速开始](#快速开始) · [实测与安全边界](#注意事项与合规声明) · [相关文档](#相关文档)
 
@@ -16,9 +16,28 @@
 
 ---
 
+## 当前执行与核验边界
+
+| 客户端 | 行为 |
+| --- | --- |
+| Node 正选 | 指定完整班号时只接受该班，关闭调剂。提交后回查一次，核对账号上下文、学期、轮次及教学班。保留共享防重记录。 |
+| Node 退选 | 需独立授权并确认完整班号，操作前核对已选记录，操作后要求同一班明确退选。行消失仍待核验。同账号、学期、课程和班号的本地标记阻止再次退选。 |
+| NCWU 预选 | 只支持课程级计划，教学班由服务端分配。指定班的计划会被整体拒绝。门数变化不能证明选中，发送后需核对官方明细。 |
+| Qiangke | 课程列表解析已选组合及余量，列表本身不能独立证明账号与学期。 |
+| 通用 Python 客户端 | 默认 JSON。HTML 回查必须满足下方同响应身份校验。 |
+| Windows | 计划、核验与恢复能力取决于绑定的执行器。 |
+
+Node、NCWU 与 Qiangke 使用非空的 kxrs 或 qdrs。两者冲突、格式非法或缺失时余量未知，不用容量差代替。已选状态仅接受去掉首尾空白后的“选中”和“已选”。
+
+通用客户端的 enrollment.format 可设为 html。response_account_path 和 response_semester_path 分别填写官方响应中唯一隐藏输入框的 name，值必须匹配 account_scope 和 semester。仅接受完整的单页 DataTable、明确状态及总行数，并继续要求 official_verified。缺字段、空表、错误账号或分页不全都会停止确认。
+
+Node 写操作退出码为 0（已确认）、1（异常）、2（被保护或没有可选目标）、3（结果待核验）。只读命令成功也返回 0。待核验时请检查官方明细，勿删除提交意图或重发。
+
+HAR 仅接受一个教务会话。会话以本地明文 JSON 保存，原子替换时请求 0600 权限。Windows 上请使用个人账户目录并检查访问权限。使用 node kingosoft-node/paoke.mjs clear-session 可清除本地会话，不会清除提交记录或使服务端会话失效。
+
 ## 项目简介
 
-`kingo-live` 是一个零第三方依赖的技术研究与集成仓库，围绕青果（KINGOSOFT）高校教务选课流程构建，包含多套互不依赖的协议客户端原型、离线四阶段延迟仿真器、统一只读课程数据契约（v1）、只读探测与指纹对齐模块，以及整合后的离线 / 只读 Windows 桌面工具。
+`kingo-live` 是一个多客户端技术研究与集成仓库，围绕青果（KINGOSOFT）高校教务选课流程构建，包含共享部分契约的协议客户端原型、离线四阶段延迟仿真器、统一只读课程数据契约（v1）、只读探测与指纹对齐模块，以及整合后的离线 / 只读 Windows 桌面工具。
 
 > **许可与可见性声明**：**本仓库未选择任何开源许可证（No license selected）。** 公开可见不构成复用、修改或再分发授权。仓库内不提交任何真实凭据、Cookie、HAR 抓包或线上生产配置。
 
@@ -29,9 +48,9 @@
 | 目录 | 语言 / 运行时 | 职责与边界 |
 | :--- | :--- | :--- |
 | [`kingo-live/`](kingo-live/README.md) | Python 3.10+ | 通用 `http.client` 传输、请求预算、时钟同步、会话预热、失败分类、HAR 脱敏转 Schema 及本地回环端到端测试 |
-| [`qiangke/`](qiangke/README.md) | Python 3.8+ | 独立零依赖 Python 实现：青果本地登录（DES + 双 MD5）、8 个选课时间窗探测、DataTable 选课链路与规范化只读导出 |
+| [`qiangke/`](qiangke/README.md) | Python 3.8+ | Python 实现：青果本地登录（DES + 双 MD5）、8 个选课时间窗探测、DataTable 选课链路与规范化只读导出 |
 | [`ncwu/`](ncwu/README.md) | Python 3.10+ | 华水教务端点笔记、离线开课计划查询（`hs_kcbcx.py`）、时间窗探测（`hs_xk.py`）与选课编排原型（`hs_sniper.py`） |
-| [`kingosoft-node/`](kingosoft-node/README.md) | Node.js 18+ | 独立零依赖 Node 实现：`strEnc` DES + `md5(md5(params)+md5(ts))` 加密链、七轮次时间窗探测与六步选退课链路 |
+| [`kingosoft-node/`](kingosoft-node/README.md) | Node.js 18+ | Node 实现：`strEnc` DES + `md5(md5(params)+md5(ts))` 加密链、七轮次时间窗探测与六步选退课链路 |
 | [`authserver-node/`](authserver-node/README.md) | Node.js 18+ | 面向 Wisedu / CAS 统一认证主机的只读探测工具（`probe / cas / ratelimit / enum / login`，无暴力破解） |
 | [`contracts/`](docs/architecture/course-offering-contract-v1.md) | Python + Node | 跨客户端统一只读课程数据契约 v1（`offering.py`）、回执/身份/意图日志契约（不联网、不臆测缺失余量） |
 | [`ops/`](ops/) | Python 3.10+ | 增量只读探测模块：`recon.py`（5 项 GET 探测）、`seat_events.py`、`p5_probe.py`、`fingerprint.py`、`fingerprint_bridge.py` |
@@ -86,7 +105,7 @@ kingo-live/
 
 ## 快速开始
 
-全仓库零第三方依赖，仅需 **Python 3.10+** 与 **Node.js 18+**。以下均为**纯本地离线 / 回环验证命令**（不向真实教务系统发包）：
+核心离线测试使用 **Python 3.10+** 与 **Node.js 18+**。Windows GUI 需另装 [requirements.txt](clients/windows/source/requirements.txt) 所列依赖，Node 共享提交记录需要 Python。以下均为**纯本地离线 / 回环验证命令**（不向真实教务系统发包）：
 
 ```bash
 # 1. Python 语法编译检查

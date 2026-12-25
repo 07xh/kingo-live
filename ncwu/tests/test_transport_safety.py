@@ -15,6 +15,30 @@ import hs_xk
 
 
 class TransportSafetyTests(unittest.TestCase):
+    def test_watch_never_converts_pinned_target_to_course_only(self):
+        cfg = {"cookie": "fictional", "targets": [{"kcdm": "C", "skbjdm": "003"}]}
+        engine = Sniper(cfg)
+        with (patch.object(engine, "prepare"), patch.object(engine, "sync"),
+              patch.object(engine, "scan", return_value=([], 0)),
+              patch.object(engine, "fire") as fire):
+            self.assertEqual(engine.run(), 2)
+            fire.assert_not_called()
+
+    def test_course_only_plan_preserves_delivery_distinction(self):
+        cfg = {"cookie": "fictional", "targets": [{"kcdm": "C"}]}
+        engine = Sniper(cfg)
+        engine.xh, engine.xn, engine.xq = "A", "2026", "0"
+        engine.gate_info = {"result": {"xh": "A", "xn": "2026", "xqM": "0"}}
+        row = {"kcdm": "C", "skbjdm": "C-002", "kcmc": "Example", "left": 1}
+        with (patch.object(engine, "prepare", return_value=True), patch.object(engine, "sync"),
+              patch.object(engine, "report"), patch.object(engine, "warmup"),
+              patch.object(engine, "scan", return_value=([row], 1)),
+              patch.object(engine, "fire", return_value=None) as fire):
+            for state, code in (("blocked", 2), ("pending", 3)):
+                engine.delivery = state
+                self.assertEqual(engine.run(), code)
+                fire.assert_called_with("C")
+
     def test_tls_verification_enabled(self):
         jw = Jw('https://example.invalid/hsjw', 'fictional')
         self.assertEqual(jw._ctx.verify_mode, ssl.CERT_REQUIRED)

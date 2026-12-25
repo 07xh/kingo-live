@@ -119,18 +119,21 @@ def course_name(row: dict) -> str:
 def is_selected(row: dict) -> bool:
     """该教学班是否已选中。"""
     st = row.get("xk_status", "")
-    return ("选中" in st) or ("已选" in st)
+    return isinstance(st, str) and st.strip() in {"选中", "已选"}
 
 
 def remaining_seats(row: dict) -> Optional[int]:
-    """服务端直接给出的可选人数（优先 kxrs，回退 qdrs）；缺失返回 None。"""
+    """Only unambiguous, bounded server counts constitute seat evidence."""
+    counts = set()
     for key in ("kxrs", "qdrs"):
-        raw = row.get(key)
-        if raw is not None and str(raw).strip() != "":
-            m = re.search(r"-?\d+", str(raw))
-            if m:
-                return int(m.group(0))
-    return None
+        value = row.get(key)
+        if value is None or not str(value).strip():
+            continue
+        text = str(value).strip()
+        if not re.fullmatch(r"[0-9]{1,7}", text) or int(text) > 1_000_000:
+            return None
+        counts.add(int(text))
+    return counts.pop() if len(counts) == 1 else None
 
 
 def official_selected_pairs(rows: list[dict]) -> frozenset[tuple[str, str]]:
@@ -145,6 +148,9 @@ def official_selected_pairs(rows: list[dict]) -> frozenset[tuple[str, str]]:
             continue
         cid = course_code(row)
         cls = class_code(row)
+        label = re.match(r"^\[([^\]]+)\]", row.get("kc") or "")
+        if label and label.group(1).strip() != cid:
+            raise ValueError("课程号冲突")
         if cid and cls:
             out.add((cid, cls))
     return frozenset(out)

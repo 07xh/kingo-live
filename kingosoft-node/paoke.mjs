@@ -2,7 +2,7 @@
 /**
  * paoke.mjs — 华北水利水电大学 强智教务 选课辅助工具 v3
  *
- * 接口全部来自真实流量（浏览器 HAR），无一处猜测。
+ * 协议参考历史 HAR。当前版本以离线测试验证。
  *
  * 完整链：
  *   ① 初始化   POST /jw/common/getWsxkTimeRange.action?xktype=2
@@ -29,8 +29,8 @@
  *   node paoke.mjs grab <kcdm|skbjdm>      真实抢课提交（--skb= 指定班；仅教务 Web 通道，无模拟提交）
  *   node paoke.mjs watch <kcdm> [秒]        轮询余量，见空位立刻抢
  *   node paoke.mjs my                      已选课程
- *   node paoke.mjs drop <kcdm> <skbjdm> <skbzdm>   退选
- *   node paoke.mjs raw <path> <明文参数>    任意接口直发（调试）
+ *   node paoke.mjs drop <kcdm> <skbjdm> <skbzdm>   退选（需独立授权和 --confirm-drop=完整班号）
+ *   node paoke.mjs raw <path> <明文参数>    仅允许只读查询（调试）
  */
 import fs from 'fs';
 import path from 'path';
@@ -84,7 +84,15 @@ function loadSess() {
   }
   return JSON.parse(fs.readFileSync(SESS_FILE, 'utf8'));
 }
-const saveSess = (s) => fs.writeFileSync(SESS_FILE, JSON.stringify(s, null, 2));
+function saveSess(sess) {
+  const tmp = SESS_FILE + '.' + crypto.randomUUID();
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(sess), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(tmp, SESS_FILE);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
 
 // ============ HTTP ============
 function hdrs(sess, referer, ajax = true) {
@@ -101,7 +109,8 @@ function hdrs(sess, referer, ajax = true) {
 }
 
 async function get(p, sess, referer) {
-  const r = await fetch(BASE + p, { headers: hdrs(sess, referer, false) });
+  const r = await fetch(BASE + p, { redirect: "error", signal: AbortSignal.timeout(15000), headers: hdrs(sess, referer, false) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const b = Buffer.from(await r.arrayBuffer());
   return { status: r.status, text: decode(b), raw: b };
 }
@@ -118,7 +127,7 @@ async function seal(plain, sess) {
     get('/frame/homepage?method=getTempDeskey', sess).then((r) => r.text.trim()),
     get('/frame/homepage?method=getTempNowtime', sess).then((r) => r.text.trim()),
   ]);
-  if (!dk || dk.length < 8) throw new Error('取 DES key 失败: ' + JSON.stringify(dk.slice(0, 80)));
+  if (!dk || dk.length < 8) throw new Error('取 DES key 失败: ');
   const token = md5(md5(plain) + md5(ts));
   const p = Buffer.from(enc(plain, dk, null, null), 'utf8').toString('base64');
   return `params=${encodeURIComponent(p)}&token=${token}&timestamp=${encodeURIComponent(ts)}`;
@@ -133,11 +142,12 @@ async function post(p, body, sess, referer, permit = null) {
     }
     permit.spent = true; // consume before the first possible physical send
   }
-  const r = await fetch(BASE + p, {
+  const r = await fetch(BASE + p, { redirect: "error", signal: AbortSignal.timeout(15000),
     method: 'POST',
     headers: { ...hdrs(sess, referer, true), 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
     body,
   });
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const b = Buffer.from(await r.arrayBuffer());
   return { status: r.status, text: decode(b), raw: b };
 }
@@ -157,7 +167,11 @@ export function parseRows(html) {
     const cells = [...tr.matchAll(/<td[^>]*\bname=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/td>/g)];
     if (!cells.length) continue;
     const row = {};
-    for (const c of cells) row[c[1]] = stripTags(c[2]);
+    for (const c of cells) {
+      if (['kcdm', 'skbjdm', 'xk_status', 'kxrs', 'qdrs'].includes(c[1]) && Object.hasOwn(row, c[1]))
+        throw new Error('表格关键字段重复');
+      row[c[1]] = stripTags(c[2]);
+    }
     if (Object.values(row).some((v) => v)) out.push(row);
   }
   return out;
@@ -201,19 +215,26 @@ const setField = (fields, name, value, append = false) => {
 };
 
 // ============ ① 初始化 ============
-async function initSession(sess) {
-  const r = await post('/jw/common/getWsxkTimeRange.action?xktype=2', '', sess,
+async function initSession(sess, type = '2') {
+  const r = await post('/jw/common/getWsxkTimeRange.action?xktype=' + type, '', sess,
     BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE);
   const j = parseJSON(r.text);
-  if (!j) throw new Error('getWsxkTimeRange 返回非 JSON: ' + r.text.slice(0, 200));
+  if (!j) throw new Error('getWsxkTimeRange 返回非 JSON: ');
   // status=400 表示"当前不在有效选课时间段"，但 result 里照样带 xh/xn/xq/lcid/窗口起止，必须照收
   let res = j.result;
   if (typeof res === 'string') { try { res = JSON.parse(res); } catch { /* 已经是对象 */ } }
-  if (!res || typeof res !== 'object') throw new Error('无法解析 result: ' + r.text.slice(0, 300));
+  if (!res || typeof res !== 'object') throw new Error('无法解析 result: ');
 
+  for (const [field, value] of [['xh', res.xh], ['xn', res.xn], ['xq', res.xqM]]) {
+    if (value == null || !String(value).trim() ||
+        (sess[field] != null && String(sess[field]) !== String(value))) {
+      throw new Error('账号或学期缺失或不一致，请重新导入会话');
+    }
+  }
   Object.assign(sess, {
     status: String(j.status),
     message: j.message || '',
+    xsbjdm: res.xsbjdm ?? sess.xsbjdm,
     xh: res.xh ?? sess.xh,
     xn: res.xn ?? sess.xn,
     xq: res.xqM ?? sess.xq,
@@ -273,13 +294,14 @@ export function buildCourseListBody(sess, kclb1 = '', kclb2 = '') {
 
 async function fetchCourseList(sess, kclb1 = '', kclb2 = '') {
   const page = await get('/student/wsxk.zx.html?menucode=' + MENUCODE, sess);
-  if (!page.text.includes('ActionForm')) throw new Error('正选页异常（会话失效？）: ' + page.text.slice(0, 120));
+  if (!page.text.includes('ActionForm')) throw new Error('正选页异常（会话失效？）: ');
   const tid = (page.text.match(/DataTable\.jsp\?tableId=(\d+)/) || [, ''])[1];
   if (!tid) throw new Error('未从正选页取到 tableId');
 
   const body = buildCourseListBody(sess, kclb1, kclb2);
   const r = await post(`/taglib/DataTable.jsp?tableId=${tid}&fre=1`, body, sess,
     BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1');
+  if (!/id=["']sdTable_tbody["']/.test(r.text)) throw new Error('目录结构异常或会话失效');
   return { tid, html: r.text, rows: parseRows(r.text) };
 }
 
@@ -288,9 +310,8 @@ export function extractOfficialSelected(rows) {
   const out = [];
   for (const r of rows || []) {
     const status = String(r.xk_status || '');
-    if (!/选中|已选/.test(status)) continue;
-    const kcdm = String(r.kcdm || '').trim()
-      || ((String(r.kc || '').match(/^\[([^\]]+)\]/) || [, ''])[1] || '').trim();
+    if (!['选中', '已选'].includes(status.trim())) continue;
+    const kcdm = courseId(r);
     const skbjdm = String(r.skbjdm || '').trim();
     if (!kcdm || !skbjdm) continue;
     out.push({
@@ -326,7 +347,7 @@ async function fetchPromt(sess, kcdm, xf = '') {
   const promtUrl = `/student/report/wsxk.zx_promt.jsp?${body}`;
   const r = await get(promtUrl, sess,
     BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1');
-  if (!r.text.includes('ActionForm')) throw new Error('弹窗页异常: ' + r.text.slice(0, 200));
+  if (!r.text.includes('ActionForm')) throw new Error('弹窗页异常: ');
   return { html: r.text, fields: parseForm(r.text), promtUrl };
 }
 
@@ -345,16 +366,34 @@ async function fetchSkbList(sess, kcdm, promtHtml, promtFields = [], promtUrl = 
   return { tid, rows: parseRows(r.text) };
 }
 
-/** 余量解析：优先服务端已算好的 kxrs / qdrs，缺失时回退 xkrssx - xkrs */
+function count(value) {
+  const text = String(value ?? '').trim();
+  return /^[0-9]{1,7}$/.test(text) && Number(text) <= 1000000 ? Number(text) : null;
+}
+
 export function capacity(row) {
-  const lim = Number((row.xkrssx || '').replace(/[^\d]/g, '')) || 0;
-  const picked = Number(String(row.xkrs || '').split('/')[0].replace(/[^\d]/g, '')) || 0;
-  const direct = row.kxrs ?? row.qdrs;
-  if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
-    const m = String(direct).match(/-?\d+/);
-    if (m) return { lim, picked, left: Number(m[0]) };
-  }
-  return { lim, picked, left: lim ? lim - picked : 0 };
+  const lim = count(row.xkrssx);
+  const picked = count(String(row.xkrs ?? '').split('/')[0]);
+  const values = [row.kxrs, row.qdrs].filter(v => String(v ?? '').trim()).map(count);
+  const left = values.length && values.every(v => v === values[0]) ? values[0] : null;
+  return { lim, picked, left };
+}
+
+function courseId(row) {
+  const code = String(row.kcdm ?? '').trim();
+  const label = String(row.kc ?? '').match(/^\[([^\]]+)\]/)?.[1].trim();
+  return code && label && code !== label ? '' : code || label || '';
+}
+
+export function candidates(rows, course, target = '') {
+  const matches = rows.filter(r => {
+    const id = String(r.skbjdm || '').trim();
+    const code = r.kcdm || r.kc ? courseId(r) : id.split('-')[0];
+    return code === course && id.startsWith(course + '-') && (!target || id === target);
+  });
+  const unique = new Set(matches.map(r => r.skbjdm.trim()));
+  if (unique.size !== matches.length) throw new Error('教学班记录重复');
+  return matches.map(r => ({ r, c: capacity(r) })).filter(x => x.c.left > 0);
 }
 
 // ============ ⑤ 提交选课 ============
@@ -366,7 +405,7 @@ export function buildElectPlain(fields, { skbjdm, skbzdm, outnumber, zfx_m }) {
   // 与页面 submit 逻辑对齐
   setField(fields, 'is_buy_book', '0');
   setField(fields, 'is_cx', '0');
-  setField(fields, 'is_yxtj', '1');   // 允许上课班调剂，抢课命中率更高
+  setField(fields, 'is_yxtj', '0', true);
   setField(fields, 'is_checkTime', '1'); // 不许时间冲突，避免选上后与已选课冲突
   setField(fields, 'xk_points', '0');
   return serialize(fields);
@@ -410,53 +449,42 @@ async function submitElect(sess, plain, scope) {
 }
 
 // ============ 命令: import ============
+export function sessionFromHar(entries) {
+  const ids = new Set();
+  const sess = {};
+  for (const { request } of entries) {
+    const url = new URL(request.url);
+    if (url.origin !== new URL(BASE).origin || !url.pathname.startsWith('/hsjw/')) continue;
+    const cookies = (request.headers || []).filter(h => h.name.toLowerCase() === 'cookie')
+      .flatMap(h => h.value.split(';')).map(v => v.trim()).filter(v => /^JSESSIONID=/i.test(v));
+    if (!cookies.length) continue;
+    for (const cookie of cookies) {
+      if (!/^JSESSIONID=[^\s;,]+$/i.test(cookie)) throw new Error('会话格式异常');
+      ids.add(cookie);
+    }
+    for (const params of [url.searchParams, new URLSearchParams(request.postData?.text || '')]) {
+      for (const [name, value] of params) {
+        const key = name === 'xq_m' ? 'xq' : name;
+        if (!['xh', 'xn', 'xq', 'xsbjdm'].includes(key) || !value) continue;
+        if (sess[key] && sess[key] !== value) throw new Error('HAR 中账号或学期冲突');
+        sess[key] = value;
+      }
+    }
+  }
+  if (ids.size !== 1) throw new Error('请提供仅含一个有效教务会话的 HAR');
+  return { ...sess, cookie: [...ids][0], ts: new Date().toISOString() };
+}
+
 function cmdImport(harPath) {
-  const har = JSON.parse(fs.readFileSync(harPath, 'utf8'));
-  const entries = har.log?.entries || [];
-  const jw = entries.filter((e) => /jwmis\.ncwu\.edu\.cn/.test(e.request.url));
-  if (!jw.length) throw new Error('HAR 里没有 jwmis.ncwu.edu.cn 的请求');
-
-  let cookie = '';
-  for (const e of jw) {
-    const c = e.request.headers.find((h) => h.name.toLowerCase() === 'cookie');
-    if (c && /JSESSIONID/i.test(c.value)) { cookie = c.value.trim(); break; }
-  }
-  if (!cookie) throw new Error('HAR 里找不到 JSESSIONID');
-  const sid = cookie.match(/JSESSIONID=([^;]+)/i);
-  const sess = { cookie: sid ? `JSESSIONID=${sid[1]}` : cookie, ts: new Date().toISOString() };
-
-  // 顺手把 HAR 里出现过的真实参数抓出来做兜底
-  for (const e of jw) {
-    const u = new URL(e.request.url);
-    const q = new URLSearchParams(u.search);
-    for (const k of ['xh', 'xn', 'xq', 'xq_m', 'nj', 'zydm', 'lcid', 'xsbjdm']) {
-      const v = q.get(k);
-      if (v && !sess[k]) sess[k] = v;
-    }
-    const pd = e.request.postData?.text || '';
-    const pq = new URLSearchParams(pd);
-    for (const k of ['xh', 'xn', 'xq', 'nj', 'zydm', 'yxbdm', 'pycc', 'dwh']) {
-      const v = pq.get(k);
-      if (v && !sess[k]) sess[k] = v;
-    }
-    const m = pd.match(/lcid=(\d+)/);
-    if (m) sess.lcid = m[1];
-    if (!sess.tableId && /tableId=(\d+)/.test(u.search)) {
-      sess.tableId = Number(u.search.match(/tableId=(\d+)/)[1]);
-    }
-  }
-  if (sess.xq === '0' || sess.xq === undefined) sess.xq = sess.xq ?? '0';
-  saveSess(sess);
-  console.log('会话已导入:', SESS_FILE);
-  console.table(sess);
-  console.log('\n下一步: node paoke.mjs init');
+  saveSess(sessionFromHar(JSON.parse(fs.readFileSync(harPath, 'utf8')).log?.entries || []));
+  console.log('会话已保存，请初始化并核对学期');
 }
 
 // ============ 命令: init / time / calib ============
 async function cmdInit(sess) {
   const res = await initSession(sess);
   console.log('初始化成功');
-  for (const k of ['xh', 'xn', 'xqM', 'nj', 'zydm', 'lcid', 'qssj', 'jssj', 'xnxqDesc', 'xfsx', 'mssx']) {
+  for (const k of ['xn', 'xqM', 'qssj', 'jssj', 'xnxqDesc', 'xfsx', 'mssx']) {
     if (res[k] !== undefined && res[k] !== '') console.log(' ', k.padEnd(10), res[k]);
   }
   if (res.qssj) console.log('\n选课窗口:', res.qssj, '→', res.jssj);
@@ -516,7 +544,7 @@ async function cmdList(sess, kclb1 = '') {
       (r.rkjs || '').trim(),
       lim || '',
       picked,
-      lim ? (left > 0 ? String(left) : '满') : '',
+      left ?? '未知',
       r.skbjdm || '',
     ];
   });
@@ -529,7 +557,7 @@ async function cmdList(sess, kclb1 = '') {
 
 async function cmdSkb(sess, kcdm, xf) {
   const chk = await checkSelectable(sess, kcdm);
-  if (!chk.ok && chk.message) console.log(`[前置校验] status=${chk.status} ${chk.message}`);
+  if (!chk.ok) throw new Error('前置校验未通过');
   const p = await fetchPromt(sess, kcdm, xf);
   const { tid, rows } = await fetchSkbList(sess, kcdm, p.html, p.fields, p.promtUrl);
   console.log(`课程 ${kcdm}  弹窗页 ${p.html.length}B  班级表 tableId=${tid}  共 ${rows.length} 个上课班\n`);
@@ -540,50 +568,64 @@ async function cmdSkb(sess, kcdm, xf) {
   for (const r of rows) {
     const { lim, picked, left } = capacity(r);
     console.log(`  skbjdm=${r.skbjdm || '(空)'}  ${r.skbjzmc || ''}  ${(r.rkjs || '').trim()}`);
-    console.log(`    限选 ${lim || '-'}  已选 ${picked}  余量 ${lim ? left : '-'}   ${r.sksj || ''}  ${r.skdd || ''}`);
+    console.log(`    限选 ${lim || '-'}  已选 ${picked}  余量 ${left ?? '未知'}   ${r.sksj || ''}  ${r.skdd || ''}`);
   }
 }
 
 // ============ 命令: grab ============
 function resolveTarget(arg) {
   // 支持直接给 skbjdm（0400111101-002）或 kcdm
-  const m = String(arg).match(/^(\d+)-(\w+)$/);
+  const m = String(arg).match(/^([A-Za-z0-9_]+)-(\w+)$/);
   return m ? { kcdm: m[1], skbjdm: arg } : { kcdm: String(arg), skbjdm: '' };
 }
 
-/**
- * 只做一次：拉弹窗页 → 组装明文参数 → 缓存。
- * 之后每次重试只走 seal()+POST，把单次开销从 4 个请求压到 3 个。
- */
 async function prepareElect(sess, kcdm, skbjdm, xf) {
   const chk = await checkSelectable(sess, kcdm);
-  if (!chk.ok && chk.status && chk.status !== '200') {
-    return { error: `前置校验拒绝 (${chk.status}): ${chk.message || '课程当前不可选'}`, terminal: true };
-  }
+  if (!chk.ok) return { error: '前置校验未通过', terminal: true };
   const p = await fetchPromt(sess, kcdm, xf);
   const f = p.fields;
   if (!f.length) return { error: 'ActionForm 解析为空' };
 
-  let skb = skbjdm, skbzdm = '', outnumber = '0', zfx = '0';
-  if (!skb) {
-    const { rows } = await fetchSkbList(sess, kcdm, p.html, p.fields, p.promtUrl);
-    if (!rows.length) return { error: `该课程当前无可选上课班（0 个班）`, terminal: true };
-    const cand = rows
-      .map((r) => ({ r, c: capacity(r) }))
-      .filter((x) => !x.c.lim || x.c.left > 0)
-      .sort((a, b) => b.c.left - a.c.left)[0];
-    if (!cand) return { error: `全部上课班均已满（共 ${rows.length} 个）`, terminal: true };
-    skb = cand.r.skbjdm;
-    skbzdm = cand.r.skbzdm || '';
-    outnumber = cand.r.outnumber || '0';
-    zfx = cand.r.zfx_m || '0';
+  const { rows } = await fetchSkbList(sess, kcdm, p.html, p.fields, p.promtUrl);
+  const chosen = candidates(rows, kcdm, skbjdm).sort((a, b) => b.c.left - a.c.left)[0];
+  if (!chosen) return { error: '目标教学班缺失、已满或余量无法确认', terminal: true };
+  const row = chosen.r;
+  const skb = row.skbjdm.trim();
+  const plain = buildElectPlain(f, { skbjdm: skb, skbzdm: row.skbzdm,
+    outnumber: row.outnumber, zfx_m: row.zfx_m });
+  const params = new URLSearchParams(plain);
+  if (!params.has('xq') && params.has('xq_m')) params.append('xq', params.get('xq_m'));
+  if (params.getAll('xq_m').some(v => v !== String(sess.xq))) throw new Error('学期不一致');
+  for (const [key, expected] of Object.entries({ kcdm, skbjdm: skb, is_yxtj: '0',
+    xh: sess.xh, xn: sess.xn, xq: sess.xq, lcid: sess.lcid, xktype: '2' })) {
+    const values = params.getAll(key);
+    if (values.length !== 1 || values[0] !== String(expected)) throw new Error('表单身份或调剂字段不一致');
   }
-  return { plain: buildElectPlain(f, { skbjdm: skb, skbzdm, outnumber, zfx_m: zfx }), skb };
+  return { plain, skb };
+}
+
+export function verifyResult(rows, course, target) {
+  const matches = rows.filter(row => courseId(row) === course && row.skbjdm?.trim() === target);
+  return matches.length === 1 && extractOfficialSelected(matches).length === 1;
+}
+
+async function readSelection(sess, expected, course, target) {
+  const { rows } = await fetchCourseList(sess);
+  const after = await initSession(sess);
+  if (sess.status !== '200' || !expected.xh || expected.xn == null || expected.xqM == null ||
+      ['xh', 'xn', 'xqM', 'lcid'].some(k => String(expected[k]) !== String(after[k]))) {
+    throw new Error('回查账号、学期或轮次不一致');
+  }
+  return verifyResult(rows, course, target);
 }
 
 async function cmdGrab(sess, arg, { conc = 1, skb = '', retry = 1 }) {
+  if (!arg) throw new Error('缺少目标');
   const { kcdm, skbjdm: fromArg } = resolveTarget(arg);
+  if (skb && fromArg && skb !== fromArg) throw new Error('指定教学班冲突');
   const target = skb || fromArg;
+  if (!/^[A-Za-z0-9_]+$/.test(kcdm) || (target && !target.startsWith(kcdm + '-')))
+    throw new Error('目标课程或班号不合法');
   // Backward-compatible flags are accepted but must never cause repeated
   // submissions to an official school endpoint.
   if (conc !== 1 || retry !== 1) {
@@ -596,16 +638,15 @@ async function cmdGrab(sess, arg, { conc = 1, skb = '', retry = 1 }) {
   }
   const first = await initSession(sess);
   if (String(sess.status) !== '200' || String(first.isValidTimerange) !== '1'
-      || !first.xh || first.xn == null || first.xqM == null) {
+      || !first.xh || !first.lcid || first.xn == null || first.xqM == null) {
     return { code: 'BLOCKED', msg: '官方选课窗口或本人身份未通过校验' };
   }
 
-  let xf = '';
-  try {
-    const { rows } = await fetchCourseList(sess);
-    const hit = rows.find((r) => (r.skbjdm || '').startsWith(kcdm) || (r.kc || '').includes(kcdm));
-    if (hit) xf = hit.xf || '';
-  } catch { /* Only the offline display may proceed without this evidence. */ }
+  const { rows } = await fetchCourseList(sess);
+  const hits = rows.filter(r => courseId(r) === kcdm);
+  if (!hits.length || hits.some(row => !['', '未选', '未选中', '已退选', '已满'].includes(row.xk_status?.trim())))
+    return { code: 'BLOCKED', msg: '目标课程缺失或已有已选记录' };
+  const xf = hits[0].xf || '';
   console.log(`目标 [教务 Web] kcdm=${kcdm}  skbjdm=${target || '(自动选择)'}`);
   const prep = await prepareElect(sess, kcdm, target, xf);
   if (prep.error) {
@@ -617,7 +658,7 @@ async function cmdGrab(sess, arg, { conc = 1, skb = '', retry = 1 }) {
   // Before reserving the shared course-level intent, refresh the official
   // response. Reject account/semester changes during preparation.
   const fresh = await initSession(sess);
-  if (String(first.xh) !== String(fresh.xh)
+  if (String(first.lcid) !== String(fresh.lcid) || String(first.xh) !== String(fresh.xh)
       || String(first.xn) !== String(fresh.xn)
       || String(first.xqM) !== String(fresh.xqM)) {
     return { code: 'BLOCKED', msg: '准备阶段账号或学期已变化' };
@@ -636,13 +677,26 @@ async function cmdGrab(sess, arg, { conc = 1, skb = '', retry = 1 }) {
 
 // ============ 命令: watch ============
 async function cmdWatch(sess, arg, interval = 3) {
-  const { kcdm } = resolveTarget(arg);
+  if (process.env.KINGO_ALLOW_SINGLE_SUBMIT !== '1')
+    return { code: 'BLOCKED', msg: '未启用提交，未开始监控' };
+  const { kcdm, skbjdm: pinned } = resolveTarget(arg);
+  const requested = opt('skb', '');
+  if (pinned && requested && pinned !== requested) throw new Error('指定教学班冲突');
+  const skbjdm = pinned || requested;
+  if (skbjdm && !skbjdm.startsWith(kcdm + '-')) throw new Error('班号与课程不匹配');
+  if (!arg || !/^[A-Za-z0-9_]+$/.test(kcdm) || !Number.isFinite(interval) || interval <= 0) throw new Error('目标或间隔错误');
+  await initSession(sess);
   console.log(`轮询 ${kcdm}，间隔 ${interval}s，出现余量立即抢。Ctrl+C 停止。`);
   for (let i = 1; ; i++) {
     try {
       const { rows } = await fetchCourseList(sess);
-      const hit = rows.filter((r) => (r.skbjdm || '').startsWith(kcdm) || (r.kc || '').includes(kcdm));
-      const avail = hit.map((r) => ({ r, c: capacity(r) })).filter((x) => x.c.lim && x.c.left > 0);
+      const hit = rows.filter(r => courseId(r) === kcdm);
+      if (extractOfficialSelected(hit).length) return { code: 'BLOCKED', msg: '课程已有选中记录' };
+      // The main catalog can contain a course-level row without a class ID.
+      // Only use that as a trigger to check the exact class table in prepareElect.
+      if (hit.some(row => !row.skbjdm && capacity(row).left > 0))
+        return cmdGrab(sess, kcdm, { skb: skbjdm });
+      const avail = candidates(hit, kcdm, skbjdm);
       const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
       if (!hit.length) console.log(`[${t}] #${i} 列表里没有该课程`);
       else if (!avail.length) {
@@ -655,13 +709,10 @@ async function cmdWatch(sess, arg, interval = 3) {
           skb: avail[0].r.skbjdm,
           retry: 1,
         });
-        if (r && (r.code === 'PENDING' || r.code === 'BLOCKED')) return;
+        return r;
       }
     } catch (e) {
-      // After an unknown write or a persistence/identity failure, do not
-      // silently loop back into another enrollment preparation cycle.
-      console.log(`  轮询终止: ${e.message}`);
-      return;
+      return { code: 'ERR', msg: '轮询终止，未能确认课程或会话状态' };
     }
     await sleep(interval * 1000);
   }
@@ -726,7 +777,24 @@ async function cmdMy(sess) {
 }
 
 async function cmdDrop(sess, kcdm, skbjdm, skbzdm, xktype = '2') {
-  const xt = String(xktype || '2');
+  const xt = String(xktype);
+  const blocked = { code: 'BLOCKED', msg: '退选未获授权或无法确认目标、窗口与身份' };
+  if (!['2', '5'].includes(xt) || !/^[A-Za-z0-9_]+$/.test(kcdm || '') ||
+      !/^[A-Za-z0-9_]+-\w+$/.test(skbjdm || '') || !skbjdm.startsWith(kcdm + '-') ||
+      !/^[\w-]*$/.test(skbzdm || '') || process.env.KINGO_ALLOW_DROP !== '1' ||
+      opt('confirm-drop', '') !== skbjdm || !sess.xh || !sess.xn || sess.xq == null) return blocked;
+  const initial = await initSession(sess, xt);
+  if (sess.status !== '200' || String(initial.isValidTimerange) !== '1' || !initial.lcid) return blocked;
+  const { rows } = await fetchCourseList(sess);
+  if (!verifyResult(rows, kcdm, skbjdm)) return blocked;
+  const selected = rows.find(r => courseId(r) === kcdm && r.skbjdm === skbjdm);
+  if (!selected || (selected.skbzdm || '') !== (skbzdm || '')) return blocked;
+  const fresh = await initSession(sess, xt);
+  if (sess.status !== '200' || String(fresh.isValidTimerange) !== '1' ||
+      fresh.lcid !== initial.lcid) return blocked;
+  const key = crypto.createHash('sha256').update(JSON.stringify(
+    [sess.xh, sess.xn, sess.xq, kcdm, skbjdm].map(String))).digest('hex');
+  const marker = path.join(OUT_DIR, 'drop-' + key + '.json');
   const plain = [
     `xn=${sess.xn}`, `xq=${sess.xq}`, `xh=${sess.xh}`, `kcdm=${kcdm}`,
     `skbjdm=${skbjdm}`, `skbzdm=${skbzdm || ''}`, `lcid=${sess.lcid}`, `xktype=${xt}`,
@@ -735,9 +803,28 @@ async function cmdDrop(sess, kcdm, skbjdm, skbzdm, xktype = '2') {
   const ref = xt === '5'
     ? BASE + '/student/wsxk.tx.nopre.html?menucode=' + MENUCODE
     : BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE + '&bqflag=1';
-  const r = await post('/jw/common/cancelElectiveCourse.action', body, sess, ref);
-  console.log(verdict(r.text));
-  console.log(r.text.slice(0, 300));
+  let fd;
+  try { fd = fs.openSync(marker, 'wx', 0o600); }
+  catch (error) {
+    if (error.code === 'EEXIST') return { code: 'BLOCKED', msg: '已有退选记录，请核验' };
+    throw error;
+  }
+  try {
+    fs.writeFileSync(fd, JSON.stringify({ state: 'pending', time: Date.now() }));
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  try {
+    await post('/jw/common/cancelElectiveCourse.action', body, sess, ref);
+    const latest = await fetchCourseList(sess);
+    const after = await initSession(sess, xt);
+    const exact = latest.rows.filter(r => courseId(r) === kcdm && r.skbjdm === skbjdm);
+    if (sess.status === '200' && after.lcid === fresh.lcid && exact.length === 1 &&
+        ['未选中', '未选', '已退选'].includes(exact[0].xk_status?.trim())) {
+      fs.writeFileSync(marker, JSON.stringify({ state: 'confirmed', time: Date.now() }));
+      return { code: 'CONFIRMED', msg: '官方明细确认该班已退选' };
+    }
+  } catch { /* Ambiguous outcome keeps the exclusive marker. */ }
+  return { code: 'PENDING', msg: '退选结果待核验，请检查官方明细，禁止重复操作' };
 }
 
 async function cmdRaw(sess, p, plain) {
@@ -753,7 +840,7 @@ async function cmdRaw(sess, p, plain) {
   const body = plain.startsWith('params=') ? plain : await seal(plain, sess);
   const r = await post(p, body, sess, BASE + '/student/wsxk.zx.html?menucode=' + MENUCODE);
   console.log('HTTP', r.status, r.text.length + 'B');
-  console.log(r.text.slice(0, 1500));
+  console.log("原始响应可能含凭据，已隐藏");
 }
 
 // ============ 命令: probe ============
@@ -796,6 +883,10 @@ if (isMain) (async () => {
   }
   if (cmd === 'import') return cmdImport(args[0]);
 
+  if (cmd === 'clear-session') { fs.rmSync(SESS_FILE, { force: true }); return; }
+  if (['grab', 'watch'].includes(cmd) && has('skb') &&
+      (!opt('skb', '') || args.filter(a => a.startsWith('--skb')).length !== 1))
+    throw new Error('请仅指定一次完整 --skb=教学班号');
   const sess = loadSess();
   switch (cmd) {
     case 'probe': return cmdProbe(sess);
@@ -813,13 +904,23 @@ if (isMain) (async () => {
       });
     case 'watch': return cmdWatch(sess, args[0], Number(args[1]) || 3);
     case 'my': return cmdMy(sess);
-    case 'drop': return cmdDrop(sess, args[0], args[1], args[2], opt('xktype', '2'));
+    case 'drop': return cmdDrop(sess, args[0], args[1], args[2]?.startsWith('--') ? '' : args[2], opt('xktype', '2'));
     case 'raw': return cmdRaw(sess, args[0], args.slice(1).join(' '));
     default:
       console.error('未知命令: ' + cmd + '（跑 node paoke.mjs 看帮助）');
       process.exit(1);
   }
-})().catch((e) => {
-  console.error('失败:', e.message);
+})().then(result => {
+  if (result?.code) {
+    console.log(result.code, result.msg);
+    process.exitCode = exitCode(result.code);
+  }
+}).catch((e) => {
+  console.error('失败:', e instanceof SyntaxError ? '输入格式错误' :
+    e.code === 'EEXIST' ? '已有操作记录，请核验' : e.message.replace(/JSESSIONID=[^;\s]+/gi, '[已隐藏]'));
   process.exit(1);
 });
+
+export function exitCode(code) {
+  return ({ CONFIRMED: 0, BLOCKED: 2, NOCLASS: 2, PENDING: 3 })[code] ?? 1;
+}

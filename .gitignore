@@ -66,6 +66,7 @@ qiangke/status-*.json
 
 # kingosoft-node/ 运行时状态：会话凭据与抓取产物，永不入库
 kingosoft-node/session.json
+kingosoft-node/session.json.*
 kingosoft-node/paoke_out/
 kingosoft-node/recon_*.txt
 kingosoft-node/*.html
