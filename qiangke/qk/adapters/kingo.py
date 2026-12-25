@@ -679,10 +679,19 @@ class KingoAdapter(Adapter):
                     raise ValueError("缺少精确教学班号")
                 url, form, json_body, headers = self._render_tpl(
                     self.grab_request or DEFAULT_GRAB, course)
-            except ValueError:
-                # Invalid/ambiguous class identity is proven unsent: never
-                # stringify a list like "['CLASS-01']" into a POST field.
-                return GrabResult(False, ERR, "教学班身份缺失、歧义或字段冲突，未发送请求",
+                from pathlib import Path
+                import sys as _sys
+                _repo = str(Path(__file__).resolve().parents[3])
+                if _repo not in _sys.path:
+                    _sys.path.insert(0, _repo)
+                from contracts.channel_guard import assert_real_submit_channel, CHANNEL_JW_WEB
+                full_url = url if str(url).startswith("http") else (self.base_url + str(url))
+                payload_keys = list((form or {}).keys()) + list((json_body or {}).keys())
+                assert_real_submit_channel(full_url, expected=CHANNEL_JW_WEB, payload_keys=payload_keys)
+            except ValueError as exc:
+                # Invalid/ambiguous class identity or Xiqueer/JW channel conflict
+                # is proven unsent before any network write.
+                return GrabResult(False, ERR, f"提交前校验未通过（未发送请求）：{exc}",
                                   course, 0, time.time() - t0, write_attempted=False)
             hd = dict(headers)
             hd.setdefault("X-Requested-With", "XMLHttpRequest")

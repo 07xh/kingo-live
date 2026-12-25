@@ -6,7 +6,7 @@
 | 脚本 | 作用 | 是否需要选课窗口 |
 |---|---|---|
 | `hs_kcbcx.py` | 开课计划全量查询（课程 / 教学班 / 容量 / 已选 / 可选），CSV 导出、余量盯盘 | 否，常年可读 |
-| `hs_xk.py` | 门禁探测 `gate`、可选课程 `list`、提交 `submit`（支持 `--dry-run` 只打印不发包） | `list` / `submit` 需要 |
+| `hs_xk.py` | 门禁探测 `gate`、可选课程 `list`、真实提交 `submit`（经教务 Web 通道校验与持久化防重保护，无模拟提交） | `list` / `submit` 需要 |
 | `hs_sniper.py` | 抢课引擎：门禁 → 校时 → 盯余量 → 预热 → 并发开火 → 回查验证 | 需要 |
 
 ## 凭据
@@ -35,8 +35,8 @@ python hs_xk.py gate --xktype 1
 # 3) 窗口内的可选课程
 python hs_xk.py list --xktype 1 --kcfw zxbnj
 
-# 4) 提交预演（只打印 body，不发包）
-python hs_xk.py submit --kcdm 0400111101 --dry-run
+# 4) 真实提交（需在官方开放窗口内，仅教务 Web 通道，单意图单次提交）
+python hs_xk.py submit --kcdm 0400111101
 
 # 5) 抢课引擎
 python hs_sniper.py --cfg hs_sniper.json --check     # 体检：门禁 / 校时 / 目标余量

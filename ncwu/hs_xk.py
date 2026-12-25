@@ -60,6 +60,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from contracts.intent_bridge import reserve_shared_intent
 from contracts.enrollment_evidence import pending_receipt, VerificationState
+from contracts.channel_guard import assert_real_submit_channel, CHANNEL_JW_WEB
 
 BASE = "https://jwmis.ncwu.edu.cn/hsjw/"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -258,7 +259,7 @@ def print_rows(rows):
 
 # ─────────────────────────── 提交选课 ───────────────────────────
 
-def submit(cookie, form, items, dry_run=False, timeout=20):
+def submit(cookie, form, items, timeout=20):
     body = dict(form)
     body["items"] = items
     # saveDate() 提交时 target=hidFrm，但表单域不变
@@ -266,12 +267,7 @@ def submit(cookie, form, items, dry_run=False, timeout=20):
     body["menucode_current"] = MENU
     payload = "&".join(f"{k}={_q(v)}" for k, v in body.items())
     url = f"{BASE}STU_PreElectCourseAction.do?hidOption=saveData"
-    if dry_run:
-        print(c("36", "[dry-run] POST " + url))
-        print(c("36", "[dry-run] body:"))
-        for k, v in body.items():
-            print(f"    {k} = {v}")
-        return None
+    assert_real_submit_channel(url, expected=CHANNEL_JW_WEB, payload_keys=body.keys())
     raw = _req(cookie, url, data=payload, timeout=timeout)
     return raw
 
@@ -339,7 +335,6 @@ def main():
     ap.add_argument("--skbjdm", help="submit: 教学班号（用于核对，服务端只认 kcdm+items）")
     ap.add_argument("--js", default="null", help="submit: 该项的任课教师值，默认 null")
     ap.add_argument("--tj", default="0", help="submit: 允许调剂 0/1")
-    ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
     ck = get_cookie(args)
@@ -363,41 +358,39 @@ def main():
     if args.mode == "submit":
         if not args.kcdm:
             sys.exit("submit 需要 --kcdm")
+        assert_real_submit_channel(f"{BASE}STU_PreElectCourseAction.do?hidOption=saveData",
+                                   expected=CHANNEL_JW_WEB)
         g, form = pre_form(ck, args.xktype, args.kcfw, args.nj, args.zydm, args.yxb,
                            args.xn, args.xq)
         st = str(g.get("status"))
         window = (g.get("result") or {})
         if st != "200" or str(window.get("isValidTimerange")) != "1":
-            if not args.dry_run:
-                sys.exit("官方选课窗口未明确开放；本次未发送选课提交。")
-            print(c("33", "选课窗口未开放；仅执行本地 dry-run，不发送提交。"))
+            sys.exit("官方选课窗口未明确开放；本次未发送选课提交。")
         # items 格式：kcdm,js,tj,checked|
         items = f"{args.kcdm},{args.js},{args.tj},true|"
         print(c("36", f"[提交] kcdm={args.kcdm} skbjdm={args.skbjdm or '-'} items={items}"))
         # Reserve in the same crash-safe journal used by the Qiangke CLI.
-        # Dry runs cannot claim an intent because no school write is sent.
-        if not args.dry_run:
-            if not all(str(form.get(key) or "").strip() for key in ("xh", "xn", "xq")):
-                sys.exit("缺少官方账号或学期字段，禁止发送选课提交。")
-            try:
-                reserved = reserve_shared_intent(
-                    school="https://jwmis.ncwu.edu.cn",
-                    account=str(form["xh"]),
-                    term=f"{form['xn']}-{form['xq']}",
-                    course_id=str(args.kcdm),
-                    class_id=str(args.skbjdm or ""),
-                    # This legacy action submits a course code; the class
-                    # hint is optional. Preserve that interface while using
-                    # the same durable course-level reservation.
-                    require_class=False,
-                )
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                sys.exit(f"持久化提交保护失败，未发送请求：{type(exc).__name__}")
-            if not reserved:
-                sys.exit("相同账户、学期和目标存在历史提交意图，已停止重发；请核对官方已选记录。")
+        if not all(str(form.get(key) or "").strip() for key in ("xh", "xn", "xq")):
+            sys.exit("缺少官方账号或学期字段，禁止发送选课提交。")
+        try:
+            reserved = reserve_shared_intent(
+                school="https://jwmis.ncwu.edu.cn",
+                account=str(form["xh"]),
+                term=f"{form['xn']}-{form['xq']}",
+                course_id=str(args.kcdm),
+                class_id=str(args.skbjdm or ""),
+                # This legacy action submits a course code; the class
+                # hint is optional. Preserve that interface while using
+                # the same durable course-level reservation.
+                require_class=False,
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            sys.exit(f"持久化提交保护失败，未发送请求：{type(exc).__name__}")
+        if not reserved:
+            sys.exit("相同账户、学期和目标存在历史提交意图，已停止重发；请核对官方已选记录。")
         # The intent is persisted BEFORE the only physical write; lost responses
         # remain unknown and are never automatically replayed.
-        raw = submit(ck, form, items, dry_run=args.dry_run)
+        raw = submit(ck, form, items)
         judge(raw)
         return
 

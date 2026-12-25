@@ -110,6 +110,17 @@ class _LifecycleMixin:
             raise ValueError("选课目标结构错误")
         self._exact_target(target.get("course_id"), "课程号")
         self._exact_target(target.get("class_id"), "教学班号")
+        # Distinguish 喜鹊儿 (xiqueer/WAP) vs 教务 Web (jw_web) before any real write.
+        _enable_repository_imports()
+        from contracts.channel_guard import assert_real_submit_channel, CHANNEL_JW_WEB
+        declared = target.get("channel")
+        url_hint = target.get("url") or target.get("submit_url") or ""
+        if declared or url_hint:
+            assert_real_submit_channel(
+                str(url_hint or "https://jwmis.ncwu.edu.cn/hsjw/jw/common/saveElectiveCourse.action"),
+                expected=CHANNEL_JW_WEB,
+                declared_channel=str(declared) if declared else None,
+            )
 
     def __call__(self, target: Dict[str, Any]) -> dict:
         t0 = time.perf_counter()

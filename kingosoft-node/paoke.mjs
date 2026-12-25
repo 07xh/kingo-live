@@ -26,7 +26,7 @@
  *   node paoke.mjs calib                   只算时钟偏差（毫秒）
  *   node paoke.mjs list [类别码]            列可选课程 + 余量 + skbjdm
  *   node paoke.mjs skb <kcdm>              列该课程全部上课班级 + 余量
- *   node paoke.mjs grab <kcdm|skbjdm>      抢课（--skb= 指定班，--conc= 并发，--dry 只打印）
+ *   node paoke.mjs grab <kcdm|skbjdm>      真实抢课提交（--skb= 指定班；仅教务 Web 通道，无模拟提交）
  *   node paoke.mjs watch <kcdm> [秒]        轮询余量，见空位立刻抢
  *   node paoke.mjs my                      已选课程
  *   node paoke.mjs drop <kcdm> <skbjdm> <skbzdm>   退选
@@ -38,6 +38,7 @@ import crypto from 'crypto';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { nodeScopeFromWindow, reserveNodeSharedIntent } from '../contracts/node_shared_intent.mjs';
+import { assertRealSubmitChannel, CHANNEL_JW_WEB } from '../contracts/channel_guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = 'https://jwmis.ncwu.edu.cn/hsjw';
@@ -126,6 +127,7 @@ async function seal(plain, sess) {
 async function post(p, body, sess, referer, permit = null) {
   // Raw diagnostics and probes cannot bypass the shared durable intent fence.
   if (String(p).split('?')[0] === SUBMIT_PATH) {
+    assertRealSubmitChannel(BASE + p, { expected: CHANNEL_JW_WEB });
     if (!permit || permit.authority !== SUBMIT_AUTHORITY || permit.spent !== false) {
       throw new Error('提交被阻止：缺少共享 SQLite 持久化意图');
     }
@@ -387,6 +389,8 @@ export function verdict(text) {
 }
 
 async function submitElect(sess, plain, scope) {
+  // Explicitly verify real submission targets 教务 Web (jw_web), never 喜鹊儿 (xiqueer/WAP).
+  assertRealSubmitChannel(BASE + SUBMIT_PATH, { expected: CHANNEL_JW_WEB });
   // Prepare request data before reserving the one physical write.
   const body = await seal(plain, sess);
   // Reuse Qiangke's existing SQLite salt, schema and historical fingerprints.
@@ -577,7 +581,7 @@ async function prepareElect(sess, kcdm, skbjdm, xf) {
   return { plain: buildElectPlain(f, { skbjdm: skb, skbzdm, outnumber, zfx_m: zfx }), skb };
 }
 
-async function cmdGrab(sess, arg, { conc = 1, skb = '', dry = false, retry = 1 }) {
+async function cmdGrab(sess, arg, { conc = 1, skb = '', retry = 1 }) {
   const { kcdm, skbjdm: fromArg } = resolveTarget(arg);
   const target = skb || fromArg;
   // Backward-compatible flags are accepted but must never cause repeated
@@ -586,16 +590,14 @@ async function cmdGrab(sess, arg, { conc = 1, skb = '', dry = false, retry = 1 }
     console.log('提交保护已忽略旧并发/重试参数：同一课程最多一次物理写入');
   }
 
-  let first = null;
-  if (!dry) {
-    if (process.env.KINGO_ALLOW_SINGLE_SUBMIT !== '1') {
-      return { code: 'BLOCKED', msg: '真实提交默认关闭；需官方验收和明确授权' };
-    }
-    first = await initSession(sess);
-    if (String(sess.status) !== '200' || String(first.isValidTimerange) !== '1'
-        || !first.xh || first.xn == null || first.xqM == null) {
-      return { code: 'BLOCKED', msg: '官方选课窗口或本人身份未通过校验' };
-    }
+  assertRealSubmitChannel(BASE + SUBMIT_PATH, { expected: CHANNEL_JW_WEB });
+  if (process.env.KINGO_ALLOW_SINGLE_SUBMIT !== '1') {
+    return { code: 'BLOCKED', msg: '真实提交默认关闭；需设置 KINGO_ALLOW_SINGLE_SUBMIT=1 并经官方窗口校验' };
+  }
+  const first = await initSession(sess);
+  if (String(sess.status) !== '200' || String(first.isValidTimerange) !== '1'
+      || !first.xh || first.xn == null || first.xqM == null) {
+    return { code: 'BLOCKED', msg: '官方选课窗口或本人身份未通过校验' };
   }
 
   let xf = '';
@@ -604,18 +606,13 @@ async function cmdGrab(sess, arg, { conc = 1, skb = '', dry = false, retry = 1 }
     const hit = rows.find((r) => (r.skbjdm || '').startsWith(kcdm) || (r.kc || '').includes(kcdm));
     if (hit) xf = hit.xf || '';
   } catch { /* Only the offline display may proceed without this evidence. */ }
-  console.log(`目标 kcdm=${kcdm}  skbjdm=${target || '(自动选择)'}${dry ? '  DRY' : ''}`);
+  console.log(`目标 [教务 Web] kcdm=${kcdm}  skbjdm=${target || '(自动选择)'}`);
   const prep = await prepareElect(sess, kcdm, target, xf);
   if (prep.error) {
     console.log('终止：' + prep.error);
     return { code: prep.terminal ? 'NOCLASS' : 'ERR', msg: prep.error };
   }
   console.log(`命中上课班: ${prep.skb}`);
-  if (dry) {
-    console.log('[DRY] POST /jw/common/saveElectiveCourse.action');
-    console.log('[DRY] 明文参数:\n' + prep.plain.split('&').map((s) => '  ' + s).join('\n'));
-    return { code: 'DRY' };
-  }
 
   // Before reserving the shared course-level intent, refresh the official
   // response. Reject account/semester changes during preparation.
@@ -812,7 +809,6 @@ if (isMain) (async () => {
       return cmdGrab(sess, args[0], {
         conc: Number(opt('conc', 1)) || 1,
         skb: opt('skb', ''),
-        dry: has('dry'),
         retry: Number(opt('retry', 1)) || 1,
       });
     case 'watch': return cmdWatch(sess, args[0], Number(args[1]) || 3);

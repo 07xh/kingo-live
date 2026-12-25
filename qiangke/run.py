@@ -396,8 +396,6 @@ def cmd_check(args, log) -> int:
 
 def cmd_go(args, log) -> int:
     cfg = load(args.config)
-    if args.dry:
-        cfg.setdefault("policy", {})["max_seconds"] = 1
     res = Engine(cfg, log).run()
     ok = [r for r in res if r["code"] in ("success", "enrolled")]
     seen, rows = set(), []
@@ -427,7 +425,6 @@ def main() -> int:
     ap.add_argument("--file", default="", help="import-curl / import-cookies 读文件")
     ap.add_argument("--apply", action="store_true", help="import-curl 结果写入配置")
     ap.add_argument("--write", action="store_true", help="probe 结果写入配置")
-    ap.add_argument("--dry", action="store_true", help="只跑 1 秒验证链路")
     ap.add_argument("--kind", default="",
                     help="选课页类型：pre_elect / by_plan / by_volunteer / retake")
     ap.add_argument("--standard-json", default="", metavar="FILE",

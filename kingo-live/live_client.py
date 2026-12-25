@@ -956,6 +956,31 @@ class Engine:
             local_tr = self.transports[0]
             headers = {"Content-Type": "application/json; charset=UTF-8"} \
                 if sub.get("encoding", "form") == "json" else None
+            # Explicitly distinguish 喜鹊儿 (xiqueer/WAP) vs 教务 Web (jw_web)
+            # before reserving intent or sending any real submission POST.
+            from contracts.channel_guard import (
+                assert_real_submit_channel,
+                assert_readback_channel_matches,
+                CHANNEL_JW_WEB,
+            )
+            submit_url = self.cfg["base_url"].rstrip("/") + "/" + sub["path"].lstrip("/")
+            submit_keys = list((sub.get("fields") or {}).keys()) + list((sub.get("fixed") or {}).keys())
+            try:
+                submit_ch = assert_real_submit_channel(
+                    submit_url,
+                    expected=CHANNEL_JW_WEB,
+                    payload_keys=submit_keys,
+                    declared_channel=self.cfg.get("channel"),
+                )
+                enr_path = (self.cfg.get("enrollment") or {}).get("path", "")
+                if enr_path:
+                    enr_url = self.cfg["base_url"].rstrip("/") + "/" + enr_path.lstrip("/")
+                    assert_readback_channel_matches(submit_ch, enr_url)
+            except ValueError as exc:
+                return Attempt(ts=time.time(), action="submit",
+                               course_id=offering.course_id,
+                               class_id=offering.class_id,
+                               reason=f"channel_guard_blocked:{exc}")
             # Global course-level intent fence shared with qiangke/ and
             # ncwu/. A duplicate or unwriteable fence means NO network write.
             # The official response account and semester were independently

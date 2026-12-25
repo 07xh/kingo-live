@@ -74,6 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qiangke.qk.intent_journal import IntentJournal
 from contracts.enrollment_evidence import pending_receipt, VerificationState
+from contracts.channel_guard import assert_real_submit_channel, CHANNEL_JW_WEB
 
 BASE = "https://jwmis.ncwu.edu.cn/hsjw"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -287,8 +288,11 @@ class Kingo:
         body = dict(form)
         body.pop("njzy", None)
         body["items"] = items
+        path = "/STU_PreElectCourseAction.do?hidOption=saveData"
+        assert_real_submit_channel(f"https://{self.jw.host}{self.jw.prefix}{path}",
+                                   expected=CHANNEL_JW_WEB, payload_keys=body.keys())
         payload = "&".join(f"{k}={q(v)}" for k, v in body.items())
-        st, txt, ms = self.jw.post("/STU_PreElectCourseAction.do?hidOption=saveData", payload,
+        st, txt, ms = self.jw.post(path, payload,
                                    referer="student/wsxk.yx.html?menucode=S2020201&bqflag=1")
         return st, txt, ms
 
