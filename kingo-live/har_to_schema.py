@@ -707,8 +707,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--pick", action="append", default=[], metavar="ROLE=IDX",
                     help="override auto-selection, e.g. --pick catalog=3")
     ap.add_argument("--list", action="store_true", help="only print candidate table")
-    ap.add_argument("--strict", action="store_true",
-                    help="redact ALL business values in the report, not just credentials")
+    ap.add_argument("--strict", dest="strict", action="store_true", default=True,
+                    help="redact ALL business values in the report (default: enabled)")
+    ap.add_argument("--no-strict", dest="strict", action="store_false",
+                    help="disable strict business value redaction for local debugging")
     ap.add_argument("--out", default="schema-draft.json")
     ap.add_argument("--report", default="har-report.json")
     ap.add_argument("--merge", metavar="CONFIG", help="merge draft into this config")
