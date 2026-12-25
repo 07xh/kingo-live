@@ -61,6 +61,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from contracts.intent_bridge import reserve_shared_intent
 from contracts.enrollment_evidence import pending_receipt, VerificationState
+from contracts.protocol_capabilities import ProtocolCapabilities
+
+PROTOCOL_CAPABILITIES = ProtocolCapabilities(
+    client="ncwu/hs_xk.py",
+    stage="PRE",
+    supports_class_selection=False,
+    supports_course_selection=True,
+    supports_official_remaining=True,
+    supports_official_readback_detail=False,
+    supports_adjustment=True,
+    notes="华水预选协议：提交载荷仅按课程号(kcdm)提交，不支持教学班精度绑定",
+)
 
 BASE = "https://jwmis.ncwu.edu.cn/hsjw/"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -337,7 +349,9 @@ def main():
     ap.add_argument("--zydm", default="0502")
     ap.add_argument("--yxb", default="05")
     ap.add_argument("--kcdm", help="submit: 课程号")
-    ap.add_argument("--skbjdm", help="submit: 教学班号（用于核对，服务端只认 kcdm+items）")
+    ap.add_argument("--skbjdm", help="submit: 教学班号（注意：预选仅按课程号提交，无法保证教学班精度）")
+    ap.add_argument("--strict-class", action="store_true",
+                    help="submit: 强制要求教学班精度（预选模式下将拒绝提交）")
     ap.add_argument("--js", default="null", help="submit: 该项的任课教师值，默认 null")
     ap.add_argument("--tj", default="0", help="submit: 允许调剂 0/1")
     ap.add_argument("--dry-run", action="store_true")
@@ -364,6 +378,10 @@ def main():
     if args.mode == "submit":
         if not args.kcdm:
             sys.exit("submit 需要 --kcdm")
+        if args.skbjdm:
+            print(c("33", "[注意] 当前为预选阶段（PRE），服务端仅按课程号(kcdm)提交，无法保证教学班精度"))
+            if getattr(args, "strict_class", False):
+                sys.exit("拒绝提交：预选协议不支持指定教学班精度（--strict-class）")
         g, form = pre_form(ck, args.xktype, args.kcfw, args.nj, args.zydm, args.yxb,
                            args.xn, args.xq)
         st = str(g.get("status"))

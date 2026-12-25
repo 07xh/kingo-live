@@ -43,7 +43,38 @@ class IntentJournal:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS attempts (fingerprint TEXT PRIMARY KEY, state TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS attempts ("
+                "fingerprint TEXT PRIMARY KEY, "
+                "state TEXT NOT NULL, "
+                "at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "created_at TEXT, "
+                "write_attempted INTEGER, "
+                "transport_status TEXT, "
+                "business_status TEXT, "
+                "verification_status TEXT, "
+                "verified_at TEXT, "
+                "reason TEXT)"
+            )
+            existing_cols = {
+                row[1] for row in db.execute("PRAGMA table_info(attempts)").fetchall()
+            }
+            lifecycle_cols = (
+                ("created_at", "TEXT"),
+                ("write_attempted", "INTEGER"),
+                ("transport_status", "TEXT"),
+                ("business_status", "TEXT"),
+                ("verification_status", "TEXT"),
+                ("verified_at", "TEXT"),
+                ("reason", "TEXT"),
+            )
+            for col_name, col_type in lifecycle_cols:
+                if col_name not in existing_cols:
+                    try:
+                        db.execute(f"ALTER TABLE attempts ADD COLUMN {col_name} {col_type}")
+                    except sqlite3.OperationalError as exc:
+                        if "duplicate column name" not in str(exc).lower():
+                            raise
             db.execute("INSERT OR IGNORE INTO metadata (key, value) VALUES ('salt', ?)", (secrets.token_hex(32),))
             self.salt = bytes.fromhex(db.execute("SELECT value FROM metadata WHERE key='salt'").fetchone()[0])
         if os.name != "nt":
@@ -138,8 +169,9 @@ class IntentJournal:
                     db.commit()
                     return False
                 cursor = db.execute(
-                    "INSERT INTO attempts (fingerprint, state) "
-                    "VALUES (?, 'pending')", (fp,))
+                    "INSERT INTO attempts "
+                    "(fingerprint, state, created_at, write_attempted, verification_status) "
+                    "VALUES (?, 'pending', CURRENT_TIMESTAMP, 0, 'unverified')", (fp,))
                 db.commit()
                 return cursor.rowcount == 1
             except BaseException:
@@ -168,3 +200,53 @@ class IntentJournal:
             except BaseException:
                 db.rollback()
                 raise
+
+    def record_outcome(
+        self,
+        *,
+        school: str,
+        account: str,
+        term: str,
+        course: dict,
+        write_attempted: bool | None = None,
+        transport_status: str | None = None,
+        business_status: str | None = None,
+        verification_status: str | None = None,
+        reason: str | None = None,
+    ) -> bool:
+        """Update lifecycle metadata without ever deleting an ambiguous attempt."""
+        fp = self._fingerprint(school=school, account=account, term=term, course=course)
+        wa = None if write_attempted is None else (1 if write_attempted else 0)
+        v_status = (verification_status or "").strip() or None
+        with closing(sqlite3.connect(self.path, timeout=15, isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                res = db.execute(
+                    "UPDATE attempts SET "
+                    "write_attempted = COALESCE(?, write_attempted), "
+                    "transport_status = COALESCE(?, transport_status), "
+                    "business_status = COALESCE(?, business_status), "
+                    "verification_status = COALESCE(?, verification_status), "
+                    "verified_at = CASE WHEN ? IS NOT NULL THEN CURRENT_TIMESTAMP ELSE verified_at END, "
+                    "reason = COALESCE(?, reason) "
+                    "WHERE fingerprint = ?",
+                    (wa, transport_status, business_status, v_status, v_status, reason, fp),
+                )
+                db.commit()
+                return res.rowcount == 1
+            except BaseException:
+                db.rollback()
+                raise
+
+    def get_record(self, *, school: str, account: str, term: str, course: dict) -> dict | None:
+        """Return lifecycle metadata for an existing intent fingerprint."""
+        fp = self._fingerprint(school=school, account=account, term=term, course=course)
+        with closing(sqlite3.connect(self.path, timeout=15)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT state, at, created_at, write_attempted, transport_status, "
+                "business_status, verification_status, verified_at, reason "
+                "FROM attempts WHERE fingerprint = ?",
+                (fp,),
+            ).fetchone()
+            return dict(row) if row else None
