@@ -18,6 +18,15 @@ TARGET = {"name": "Synthetic Safety Course", "kch_id": "TEST-101", "xkid": "CLAS
 
 
 class JournalTests(unittest.TestCase):
+    def test_deadline_rechecked_after_sleep(self):
+        engine = Engine({"policy": {"lead_ms": 0}}, Mock())
+        with patch.object(engine, "_target_ts", return_value=100), \
+                patch("qk.engine.time.time", side_effect=[99.96875, 99.984375, 100]), \
+                patch("qk.engine.time.sleep") as sleep:
+            engine._wait_start([])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.03125, 0.015625])
+
+
     def test_explicit_zero_term_alias_and_legacy_intents(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             journal = IntentJournal(Path(tmp) / "test.db")

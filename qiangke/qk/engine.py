@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""抢课引擎：对时等待 → 并发抢 → 退避重试 → 汇总。
+"""抢课引擎：对时等待 → 单次提交 → 待核验 → 汇总。
 
 并发模型：一个账号内每门课一个线程，但提交动作被账号级锁串行化，
 避免同一账号并发打选课接口被风控/会话串号；账号之间真并发。
@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime
 
-from .adapters import AUTH, ENROLLED, ERR, FULL, OK, UNKNOWN, make
+from .adapters import AUTH, ENROLLED, ERR, OK, UNKNOWN, make
 from .captcha import CaptchaSolver
 from .intent_journal import IntentJournal
 from .notify import Notifier
@@ -63,9 +63,7 @@ class Engine:
                     self._record_unsent(ad, course, AUTH, "全部账号登录失败，未发送提交")
             return self._dump()
 
-        self._wait_start(adapters)
-
-        self.log.info("STAGE 开抢")
+        # Prepare thread objects before the deadline. No worker runs until release.
         jobs = []
         for ad in adapters:
             if not ad.logged_in:
@@ -76,6 +74,7 @@ class Engine:
             for c in ad.acct["courses"]:
                 t = threading.Thread(target=self._worker, args=(ad, c), daemon=True)
                 jobs.append(t)
+        self._wait_start(adapters)
         for t in jobs:
             t.start()
         for t in jobs:
@@ -121,11 +120,8 @@ class Engine:
                 break
             if left > 1.0:
                 time.sleep(min(left - 0.5, 5.0))
-            elif left > 0.05:
-                time.sleep(left - 0.02)
             else:
-                pass  # 最后 20ms 忙等，保证触发精度
-        self.log.ok("开抢")
+                time.sleep(left)
 
     def _intent_term(self) -> str:
         """Canonicalize semester values before reserving a physical write."""
@@ -178,23 +174,11 @@ class Engine:
             reserved = journal.reserve(**scope)
         except (OSError, ValueError, sqlite3.Error) as exc:
             self.log.error(f"{label} 本地意图记录不可用，禁止提交：{type(exc).__name__}")
-            with self._lock:
-                self.results.append({"account": ad.acct.get("name") or "unknown",
-                                     "course": course.get("name") or "",
-                                     "code": UNKNOWN, "msg": "本地意图保护不可用",
-                                     "attempts": 0, "write_attempted": False,
-                                     "elapsed": 0.0,
-                                     "at": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
+            self._record_unsent(ad, course, UNKNOWN, "本地意图保护不可用")
             return
         if not reserved:
             self.log.warning(f"{label} 发现历史提交意图，未重发；请先人工核对官方已选课程")
-            with self._lock:
-                self.results.append({"account": ad.acct.get("name") or "unknown",
-                                     "course": course.get("name") or "",
-                                     "code": UNKNOWN, "msg": "已有待核验提交意图，跨重启阻止重复写入",
-                                     "attempts": 0, "write_attempted": False,
-                                     "elapsed": 0.0,
-                                     "at": datetime.now().strftime("%H:%M:%S.%f")[:-3]})
+            self._record_unsent(ad, course, UNKNOWN, "已有待核验提交意图，跨重启阻止重复写入")
             return
         started = time.perf_counter()
         try:
