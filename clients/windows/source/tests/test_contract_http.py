@@ -1,12 +1,10 @@
 """Contract wiring regression against httpx.MockTransport, never a school host."""
-import asyncio
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from pathlib import Path
 import sqlite3
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 

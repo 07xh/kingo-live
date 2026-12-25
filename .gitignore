@@ -9,12 +9,11 @@ venv/
 .workbuddy/
 
 # Real credentials / captures / live state — NEVER commit these
+*.har
+!kingo-live/capture.example.har
 kingo-live/config.json
 kingo-live/config.local.json
 kingo-live/config.*.local.json
-kingo-live/capture.har
-kingo-live/*.har
-!kingo-live/capture.example.har
 kingo-live/probe-body.txt
 kingo-live/local-evidence/
 kingo-live/records.jsonl

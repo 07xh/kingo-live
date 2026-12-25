@@ -29,7 +29,7 @@ from desktop_editor import SettingsEditor
 from desktop_plans import PlanManager
 from desktop_history import open_history_window
 from desktop_tray import TrayController
-from desktop_scheduled_worker import DesktopScheduledWorker, ScheduledWorkerEvent
+from desktop_scheduled_worker import DesktopScheduledWorker
 from core.inspector import inspect_html
 from core.har_audit import summarize_har, format_summary
 from core.plan_csv import load_plan_csv

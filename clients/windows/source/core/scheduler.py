@@ -9,7 +9,6 @@ import asyncio
 import os
 import random
 import time
-from collections import defaultdict
 
 import httpx
 from loguru import logger

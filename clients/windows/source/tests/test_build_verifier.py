@@ -1,6 +1,5 @@
 """Offline-only tests of native Windows verification and stale-marker cleanup."""
 from pathlib import Path
-import json
 import tempfile
 import unittest
 from unittest.mock import patch

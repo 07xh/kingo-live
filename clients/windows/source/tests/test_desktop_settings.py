@@ -5,14 +5,8 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
-from core.desktop_settings import (INTERVAL_CUSTOM, INTERVAL_PRESETS,
-                                   interval_preset_for, parse_interval_range,
-                                   quick_copy_value,
-                                   load_config, normalize_course,
-                                   resolve_state_file, save_config_atomic,
-                                   scrub_secrets, status_changes, update_config)
+from core.desktop_settings import INTERVAL_CUSTOM, INTERVAL_PRESETS, interval_preset_for, parse_interval_range, quick_copy_value, load_config, normalize_course, resolve_state_file, save_config_atomic, status_changes, update_config
 from windows_gui import bundled_config
 
 

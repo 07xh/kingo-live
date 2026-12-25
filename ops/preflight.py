@@ -31,8 +31,8 @@ import socket
 import sys
 import time
 import urllib.parse
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Optional, Sequence
+from dataclasses import dataclass, asdict
+from typing import Dict, List, Optional, Sequence
 
 WRITE_UNSAFE = ("0-rtt early data", "tls early data")
 

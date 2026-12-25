@@ -9,7 +9,6 @@ import unittest
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 
-from core.conflicts import find_conflicts
 from core.desktop_settings import load_config
 from core.plan_store import list_plans, load_plan, save_switch_backup
 from core.preflight import format_checks, inspect_readiness, split_checks

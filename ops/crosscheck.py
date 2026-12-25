@@ -23,7 +23,7 @@ import argparse
 import json
 import time
 from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence
 
 try:                                                   # package or direct run
     from .seat_events import Decision

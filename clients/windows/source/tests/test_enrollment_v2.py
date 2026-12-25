@@ -12,10 +12,7 @@ from core.course_models import (
     ConflictVerdict, CourseOffering, CourseTarget, ScheduleSnapshot, TimeSlot,
     offering_matches, time_conflict,
 )
-from core.enrollment import (
-    AttemptJournal, EnrollmentEngine, EnrollmentNotReady,
-    SubmitReceipt, VerificationPolicy,
-)
+from core.enrollment import AttemptJournal, EnrollmentEngine, VerificationPolicy
 from core.enrollment_state import (
     ALLOWED_TRANSITIONS, EngineState, EnrollmentFSM, InvalidTransition,
 )

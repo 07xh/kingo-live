@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Sequence
 
 __all__ = ["ALIASES", "normalize_target", "load_targets", "load_mission",
            "mission_from_legacy", "export_targets"]

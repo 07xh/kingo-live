@@ -18,10 +18,7 @@ if not getattr(sys, "frozen", False):
         sys.path.insert(0, str(_root))
 
 from core.course_models import ScheduleSnapshot, offering_matches
-from core.enrollment import (
-    EnrollmentNotReady, Offering, RunReport, SubmitReceipt, Target,
-    WindowState, _read_records, _validate_catalog, _validate_targets,
-)
+from core.enrollment import EnrollmentNotReady, RunReport, SubmitReceipt, Target, WindowState, _read_records, _validate_catalog, _validate_targets
 from core.enrollment_state import EngineState, EnrollmentFSM
 from core.preflight import inspect_enrollment_schedule
 from contracts.enrollment_evidence import verify_selection, VerificationState

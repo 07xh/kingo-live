@@ -21,7 +21,6 @@ import os
 import random
 import re
 import time
-from urllib.parse import quote
 
 from ..kingo_des import str_enc
 from ..net import NetError

@@ -30,7 +30,7 @@ import sys
 import time
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 
 try:                                                   # package or direct run
     from .crosscheck import Evidence

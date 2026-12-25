@@ -2,7 +2,6 @@
 """通知：控制台 + 通用 webhook（钉钉/企业微信/Server酱 均可填其 URL）。"""
 from __future__ import annotations
 
-import json
 import threading
 
 

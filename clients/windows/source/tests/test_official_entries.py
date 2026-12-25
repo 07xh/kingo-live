@@ -1,7 +1,6 @@
 """No university traffic: official channel registry and entry routing gates."""
 from __future__ import annotations
 
-import asyncio
 import unittest
 
 import httpx

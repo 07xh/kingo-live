@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from windows_gui import Application, app_dir, bundled_config, ensure_config, read_config
+from windows_gui import Application, bundled_config, ensure_config, read_config
 
 
 class WindowsGuiConfigTest(unittest.TestCase):

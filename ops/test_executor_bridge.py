@@ -9,15 +9,13 @@ import json
 import sys
 import threading
 import unittest
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List
+from typing import List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import executor_bridge as eb  # noqa: E402
-from crosscheck import Evidence  # noqa: E402
 
 
 class FakeResult:
@@ -308,7 +306,7 @@ class TestOrchestratorEndToEnd(unittest.TestCase):
         port = httpd.server_address[1]
         try:
             import orchestrator as orch
-            from seat_events import Decision, Offering
+            from seat_events import Decision
 
             ad = FakeQkAdapter()
             executor = eb.QkExecutor(ad, kind="kingo")

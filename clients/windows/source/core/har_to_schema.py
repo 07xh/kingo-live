@@ -24,7 +24,6 @@ shipped read-only client and its HTML-table ``protocol`` config.
 from __future__ import annotations
 
 import argparse
-import base64
 import copy
 import json
 import re

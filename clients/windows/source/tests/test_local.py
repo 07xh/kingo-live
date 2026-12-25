@@ -1,13 +1,11 @@
 """Offline behavior tests; no network connection to any university site."""
 import asyncio
-import time
 import unittest
 from collections import Counter
 
 import httpx
 
-from core.client import (CourseItem, KingoClient, AuthenticationError, RateLimitError,
-                         encode_gbk_form, parse_courses)
+from core.client import CourseItem, KingoClient, RateLimitError, encode_gbk_form, parse_courses
 from core.scheduler import Scheduler
 
 

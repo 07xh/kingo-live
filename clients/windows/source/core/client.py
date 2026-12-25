@@ -15,11 +15,9 @@ from enum import Enum
 from urllib.parse import urlencode, urljoin, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import math
 
 import httpx
 from bs4 import BeautifulSoup
-from loguru import logger
 
 from .request_budget import SingleFlight, build_verified_budget
 

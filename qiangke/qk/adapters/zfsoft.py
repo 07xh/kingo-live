@@ -15,7 +15,6 @@ from __future__ import annotations
 import base64
 import re
 import time
-from urllib.parse import urlparse
 
 from ..net import NetError
 from ..rsa_crypt import encrypt, parse_keys

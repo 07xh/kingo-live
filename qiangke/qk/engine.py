@@ -9,12 +9,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import os
-import random
 import threading
 import time
 from datetime import datetime
 
-from .adapters import AUTH, CONFLICT, ENROLLED, ERR, FULL, OK, UNKNOWN, make
+from .adapters import AUTH, ENROLLED, ERR, FULL, OK, UNKNOWN, make
 from .captcha import CaptchaSolver
 from .intent_journal import IntentJournal
 from .notify import Notifier
