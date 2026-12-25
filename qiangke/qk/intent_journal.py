@@ -19,7 +19,7 @@ import sqlite3
 from urllib.parse import urlsplit
 
 
-def term_spellings(term: str) -> tuple[str, ...]:
+def _spellings(term: str) -> tuple[str, ...]:
     """Equivalent explicit academic year/term spellings, including legacy keys.
 
     Only numeric year/term forms are normalized. Arbitrary term identifiers
@@ -29,12 +29,31 @@ def term_spellings(term: str) -> tuple[str, ...]:
     if not isinstance(term, str) or not term.strip():
         raise ValueError("缺少明确学期标识")
     raw = term.strip()
-    match = re.fullmatch(r"(\d{4}(?:-\d{4})?)[/,-]([1-3])", raw)
+    match = re.fullmatch(r"(\d{4}(?:-\d{4})?)[/,-]([0-3])", raw)
     if not match:
         return (raw,)
     year, part = match.groups()
     return (f"{year}/{part}", f"{year}-{part}", f"{year},{part}")
 
+
+
+def term_spellings(term: str) -> tuple[str, ...]:
+    """Honor only an explicit source-to-canonical semester mapping.
+
+    KINGO_SOURCE_TERM=2026,0 and KINGO_CANONICAL_TERM=2026-2027-1
+    are an example, not defaults. Never infer the meaning of term zero.
+    Look up both legacy and canonical keys before inserting a new intent.
+    """
+    original = _spellings(term)
+    source = os.getenv("KINGO_SOURCE_TERM", "").strip()
+    canonical = os.getenv("KINGO_CANONICAL_TERM", "").strip()
+    if not source and not canonical:
+        return original
+    if not (re.fullmatch(r"[0-9]{4}[-/,][0-3]", source) and
+            re.fullmatch(r"[0-9]{4}-[0-9]{4}[-/,][1-3]", canonical)):
+        raise ValueError("学期映射必须同时指定有效原始学期和统一学期")
+    aliases = _spellings(canonical) + _spellings(source)
+    return aliases if original[0] in aliases else original
 
 
 class IntentJournal:

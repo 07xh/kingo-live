@@ -18,6 +18,16 @@ TARGET = {"name": "Synthetic Safety Course", "kch_id": "TEST-101", "xkid": "CLAS
 
 
 class JournalTests(unittest.TestCase):
+    def test_explicit_zero_term_alias_and_legacy_intents(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            journal = IntentJournal(Path(tmp) / "test.db")
+            args = dict(school="https://example.invalid", account="U", course=TARGET)
+            self.assertTrue(journal.reserve(**args, term="2026-0"))
+            os.environ.update(KINGO_SOURCE_TERM="2026,0", KINGO_CANONICAL_TERM="2026-2027-1")
+            self.assertFalse(journal.reserve(**args, term="2026-2027/1"))
+            self.assertTrue(journal.reserve(**args, term="2026-2027/2"))
+            self.assertTrue(journal.reserve(**args, term="2026-1"))
+
     def test_reopen_and_cross_process_style_reservation(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "intents.sqlite3"
